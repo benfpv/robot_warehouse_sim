@@ -1,1 +1,0 @@
-"""Map painting / import subpackage."""

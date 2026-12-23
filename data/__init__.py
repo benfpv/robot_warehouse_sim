@@ -1,1 +1,0 @@
-"""Robot warehouse simulation package."""

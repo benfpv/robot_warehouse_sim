@@ -1,23 +1,34 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "robot_warehouse_sim"
-version = "0.1.0"
-description = "A robot warehouse logistics simulation with real-time visualization."
+version = "0.2.0"
+description = "A warehouse run by robots, simulated and drawn in one live dashboard."
 readme = "README.md"
-requires-python = ">=3.10"
-license = { file = "LICENSE" }
-dependencies = [
-    "numpy>=1.26.4",
-    "opencv-python>=4.11.0",
-]
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dynamic = ["dependencies"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.8"]
+
+[tool.setuptools.dynamic]
+dependencies = { file = ["requirements.txt"] }
 
 [tool.setuptools.packages.find]
-include = ["data*"]
+include = ["warehouse_sim*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = [".", "tests"]
-markers = ["slow: long-running stress tests (use -m slow to include)"]
+markers = ['slow: long runs (leave out with -m "not slow")']
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "C4", "RUF"]

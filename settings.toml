@@ -1,0 +1,138 @@
+# Every setting, with its default. Change a value here, or remove a line to go back to the default.
+# Times are in simulated seconds, distances in cells, battery levels in percent.
+
+# seed = 1                  # the same seed gives the same run; without one, each run is different
+
+[methods]                   # how each job is done; the README says what each method does
+arrivals = "on_demand"      # on_demand, steady
+assigning = "nearest"       # nearest, shortest, any
+charging = "balanced"       # one of the charging_policies below
+flow = "throughput"         # one of the flow_policies below
+placing = "nearest"         # nearest, random, zone_edge
+roads = "grow"              # grow, none
+routes = "fastest"          # fastest, roads, shortest
+zones = "rebalance"         # rebalance, fixed
+
+[simulation]
+tick_rate = 40              # ticks per simulated second
+speed = 1.0                 # simulated seconds per real second, in the dashboard
+
+[floor]
+width = 80
+height = 70
+zone_map = "resources/zone_map.png"
+charger_map = "resources/charger_map.png"
+robot_map = "resources/robot_map.png"
+
+[arrivals]                  # only used when packages arrive steadily
+per_minute = 60.0
+most_waiting = 200          # packages that can wait outside; more are turned away
+
+[packages]
+items = "resources/list_items.csv"
+addresses = "resources/list_addresses.csv"
+mix = { standard = 1.0 }    # share of each of the package_types
+settle_time = 2.0           # a package that was just put down is left alone for this long
+urgent_time = 30.0          # with less time left than this, a package goes straight to export
+
+[planning]
+moves_per_robot = 3.0       # moves planned ahead for each robot that can work
+least_moves = 6             # for a small fleet: this many, if that is more
+replan_after = 5.0          # a plan no robot has come for by then is made again
+
+[robots]
+count = 18                  # at the start
+most = 60                   # that the dashboard lets you add up to
+mix = { standard = 1.0 }    # share of each of the robot_types
+
+[chargers]
+count = 10
+mix = { standard = 1.0 }    # share of each of the charger_types
+full_level = 98.0           # charging ends here
+top_up_below = 70.0         # idle robots below this charge as well ...
+top_up_pressure = 0.3       # ... while a smaller share of the chargers than this is in use
+
+[roads]
+first_interval = 60.0       # time between the first two builds; it grows from there
+longest_interval = 300.0    # and stops growing here
+recent_traffic = 60.0       # recent traffic counts half after this long
+most_of_zone = 0.25         # share of a zone that roads and plazas are cut back to when built
+
+[zones]
+check_every = 0.5           # time between two looks at how full the zones are
+full_above = 0.8            # a zone fuller than this gets cells ...
+empty_below = 0.4           # ... from one emptier than this
+smallest = 50               # cells a zone always keeps
+
+[dashboard]
+main_view = [320, 280]      # width and height in pixels; the other panels follow
+redraws = 15                # most redraws per second
+
+[log]
+file = "warehouse.log"
+level = "DEBUG"             # the least important messages kept: DEBUG, INFO, WARNING, ERROR
+
+# Kinds. A new one, for example [robot_types.heavy], only needs what differs from the first.
+
+[robot_types.standard]
+max_speed = 20.0            # cells per second
+min_speed = 4.0             # the slowest it moves, for the last cell before a stop
+acceleration = 80.0         # cells per second, gained or lost each second
+loaded_speed = 0.92         # share of its speed left when carrying
+start_battery = [80.0, 100.0]  # these pairs are the lowest and highest: each robot differs
+charge_rate = [40.0, 60.0]  # % per second at a charger
+drain_rate = [4.0, 6.0]     # % per second of driving
+loaded_drain = 1.5          # times the drain rate when carrying
+idle_drain = 0.1            # times the drain rate when standing still
+handling_time = 1.0         # to pick up, put down, dock or undock
+
+[charger_types.standard]
+power = 1.0                 # times the robot's own charging rate
+
+[package_types.standard]
+deadline = [10.0, 90.0]     # time from arrival to collection
+
+# When robots charge, and how many packages are let in. Each can be chosen by name under
+# [methods] and in the dashboard, and so can a new one.
+
+[charging_policies.eco]
+slow_level = 25.0           # below this a robot drives slower, and takes no new work
+critical_level = 10.0       # at this a robot puts down what it carries
+threshold = 40.0            # charge below this when no charger is in use ...
+threshold_rise = 15.0       # ... and this much sooner when all of them are
+pressure_time = 1.25        # how quickly the measured use of the chargers follows
+threshold_time = 1.65       # how quickly the threshold follows
+saving_time = 1.0           # how quickly power saving follows
+saving = 0.22               # share of power saved when every charger is in use
+
+[charging_policies.balanced]
+slow_level = 20.0
+critical_level = 8.0
+threshold = 35.0
+threshold_rise = 20.0
+pressure_time = 1.0
+threshold_time = 1.25
+saving_time = 0.8
+saving = 0.16
+
+[charging_policies.performance]
+slow_level = 15.0
+critical_level = 6.0
+threshold = 32.0
+threshold_rise = 13.0
+pressure_time = 0.8
+threshold_time = 1.0
+saving_time = 0.7
+saving = 0.12
+
+[flow_policies.steady]
+per_robot = 3.0             # packages in the building for each robot
+memory = 33.0               # packages over which delivery times and the late share are averaged
+
+[flow_policies.balanced]
+per_robot = 4.0
+memory = 50.0
+
+[flow_policies.throughput]
+per_robot = 6.0
+memory = 67.0

@@ -1,184 +1,202 @@
 # Robot Warehouse Sim
 
-A real-time autonomous warehouse simulation. Robots dynamically pick up, transport, and deliver packages across import, storage, and export zones — managing battery, charging, and deadline priorities — all rendered in a live composite dashboard window.
+A real-time autonomous warehouse simulation. Robots pick up, carry and deliver packages across import, storage and export zones while managing battery, charging and deadlines, all drawn in one live dashboard window.
 
 https://github.com/user-attachments/assets/5e9a1aa5-320e-4aa3-a2d9-9d493e5cc5b6
 
 ---
 
+## Quick Start
+
+Needs Python 3.11 or newer. Clone or download this repository, then in its folder:
+
+```
+pip install -r requirements.txt
+python main.py
+```
+
+On Windows, once the packages are installed, double-clicking `run.bat` starts it too.
+
+Press **ESC** in the window, or **Ctrl-C** in the terminal, to exit. On Windows the window has no frame, so there is no close button. A log is written to `warehouse.log` in the project folder (at most four files of 5 MB).
+
+It also runs without a window, and compares ways of running the warehouse, see [Comparing Methods](#comparing-methods).
+
+## Controls
+
+| Where | Control | What it does |
+|-------|---------|--------------|
+| Keyboard | `ESC` | Exit |
+| Keyboard | `l` | Load the three maps again, see [Custom Maps](#custom-maps) |
+| WAREHOUSE | `15` `30` `60` | Most redraws a second |
+| ZONE MAP | left-drag, right-drag | Paint the chosen zone, erase to neutral floor |
+| ZONE MAP | `CLR` `IMP` `STO` `EXP` | Choose what to paint: neutral floor, import, storage, export |
+| ZONE MAP | `1` `3` `5` | Brush size in cells |
+| ZONE MAP | `AUTO` | Zones resize themselves, or stay as painted |
+| TRAFFIC HEATMAP | `HM` `RD` `PLZ` | Show or hide the heatmap, roads and plazas (the last two in the main view as well) |
+| ROBOTS | `-` `+` | One robot fewer or more, from 1 to 60. The number between them is how many there should be |
+| CHARGERS | `ECO` `BAL` `PERF` | When robots charge |
+| SIM STATS | `STDY` `BAL` `THRU` | How many packages are let in |
+| PKGS | `RND` `NEAR` `EDGE` | Where packages are put inside a zone |
+
+The last three rows are explained under [Methods](#methods).
+
+---
+
 ## Features
 
-- **Warehouse zones** — three zone types (import / storage / export) painted on an 80×70 grid; packages enter via import and exit when exported from the export zone before their deadline.  Zones can be painted interactively or loaded from a PNG map file.
-- **Adaptive zone optimizer** — monitors per-zone utilization via EMA and automatically swaps boundary cells between zone types to rebalance capacity.  Zone-swap only: no zone is ever eliminated and no new zones are created from neutral space.
-- **Packages** — each has a unique ID, real-time position & status, a deadline-to-export (10–90 s), colour-coded urgency, age tracking (`createdAt`), and a full import-to-export history log.  Urgency-based routing sends near-deadline packages to export and others to storage.
-- **Robots** — up to 60 robots, each with a priority-based action queue, A*-based pathfinding with speed profiling, dynamic battery depletion with an adaptive Power Policy, automatic charging dispatch, age tracking (`createdAt`), live fleet scaling via `[−]`/`[+]` buttons (decommissioned robots return to their birth location), and single-package carrying capacity.
-- **Chargers** — up to 10 charging stations; robots are dispatched when battery falls below a Power Policy threshold (profile-dependent range, roughly 27–50 %, adapts to charger pressure and uses extra damping/smoothing to avoid abrupt flips). Charger exclusivity is enforced via action-queue ground-truth checks with per-tick stale-reservation reconciliation and an arrival guard.
-- **Flow control** — adaptive import cap scaled to fleet size (`pipeline_depth × n_robots`).  Idle-robot bonus pulls more work when capacity is available; overdue penalty backs off only when robots are genuinely busy; 15 %-per-tick smoothing ramps quickly; emergency floor jumps cap if majority of robots idle.  Ceiling is `n_robots × 10`.
-- **Dynamic planning depth** — the package move pipeline is capped at `available_robots × 3` (floor 6) to keep the queue fed without over-planning when many robots are charging or busy.
-- **Task scheduler** — the warehouse assigns packages to robots deadline-first, respects zone capacity, and avoids duplicate movement effort via `packagesMoveList` / `packagesMovingList`.
-- **Physarum-inspired road network** — an organic, traffic-driven road builder observes robot traffic via lifetime + EMA heatmaps, detects hotspots, routes A* paths between them, and classifies the resulting network into three tiers (branch / collector / arterial) with plaza detection around charger clusters.  Roads are rebuilt periodically and erased/restored as zones change.
-- **Traffic-aware pathfinding** — A* pathfinder applies per-tier road preference multipliers (arterial 0.6×, collector 0.7×, branch 1.1×, off-road 1.6×), real-time traffic congestion costs, turn penalties, and soft robot-occupancy costs to produce natural-looking, road-preferring routes.
-- **Road & plaza overlays** — subtle road tier tints and warm-amber plaza tints are composited on the main view and the heatmap sub-view; toggleable in real time with keyboard shortcuts (`H` heatmap, `R` roads, `P` plazas).
-- **Sim / draw decoupling** — simulation ticks at 40 Hz; display repaints at 15 fps independently to save CPU.
-- **Rolling chart histories** — 1 800 samples at 1 sample/s (~30 min), with a dynamic time-window that grows from 30 s to the full history length.
-- **Overflow-safe display** — all number fields use `_n()` (K/M abbreviation), `_fmt_elapsed()` / `_fmt_age()` (decade-aware), `_fmt_rate()` (K/M/s), and a 3-tier cascade (full → drop rate suffix → char-trim + …). The sim is designed to run for days, months, or years without text bleeding out of any panel.
+- **Zones** — import, storage and export zones on an 80×70 grid. Packages enter via import and are collected from export when their deadline comes. Zones can be painted while it runs or loaded from an image.
+- **Zones that resize themselves** — when one zone is over 80 % full and another under 40 %, counting packages on their way, cells on their shared border change from the emptier zone to the fuller one. Neutral floor is never taken, and no zone shrinks below 50 cells. This makes up for a zone that was painted too small; with the supplied map it is rarely needed.
+- **Packages** — each has a number, an item, a deadline 10–90 s after it arrives, and a colour showing its status and urgency. With more than 30 s left a package goes to storage first, and from there to export as soon as there is room. With less it goes straight to export.
+- **Robots** — 18 at the start, up to 60. Each carries one package, follows the route that takes the least time, slows down for corners, and drains its battery according to what it is doing.
+- **Chargers** — 10 of them. A robot goes and charges when its battery is below a threshold and there is no work it still has the battery for. The threshold rises as the chargers get busier. What a trip to a charger takes is learned from the trips robots have made. A charger is kept for one robot at a time, and when several wait, the emptiest gets the next one.
+- **Flow control** — the number of packages let in follows the fleet: a few for each robot, more when robots are idle, fewer when many packages are late.
+- **Task scheduler** — the most urgent package is served first, by the nearest robot that has the battery for it. When export is full, an urgent package gets the cell promised to another one that is still on its way there, the one with the most time left.
+- **Road network** — roads grow where robots drive, in three tiers, with plazas at busy spots and around groups of chargers.
+- **Repeatable runs** — the same seed gives the same run. Without one each run is different, and its seed is shown, so it can be seen again, unless something was changed in the window while it ran.
+- **Steady drawing** — the simulation runs at 40 ticks a second and the window is redrawn between ticks. The charts keep the last 30 minutes, so drawing does not slow down in a long run. A computer that is too slow runs the simulation slower, never differently.
 
 ## Dashboard Layout (960 × 680 px)
 
 ```
 ┌──────────────────────┬─────────┬─────────┬─────────┬──────────┐
-│                      │Chargers │Packages │Zone Map │Deadlines │  ← sub-views (160×140)
-│   Main view          ├─────────┼─────────┼─────────┤Fleet Batt│
-│   (320×280, 4× zoom) │ Robots  │Pkg Tgts │Heatmap  │Flow Ctrl │
-├──────────┬───────────┴─────────┼─────────┼─────────┴──────────┤
-│  ROBOTS  │  CHARGERS           │SIM STATS│  PACKAGES          │  ← info panel 4×240px
-├──────────┴──────────┬──────────┴─────────┬──────────┬─────────┤
-│ Exports/Overdue     │ Flow Control       │Zone Bars │ Fleet   │  ← chart strip 4×240px
-└─────────────────────┴────────────────────┴──────────┴─────────┘
+│                      │Chargers │Packages │Zone Map │Deadlines │  ← small views (160×140)
+│   Main view          │         │         │         │Fleet Batt│
+│   (320×280, 4× zoom) ├─────────┼─────────┼─────────┼──────────┤
+│                      │ Robots  │Pkg Tgts │Heatmap  │Flow Ctrl │
+├───────────────┬──────┴────────┬┴─────────┴────┬────┴──────────┤
+│  ROBOTS       │  CHARGERS     │  SIM STATS    │  PKGS         │  ← lists (4 × 240 px)
+├───────────────┼───────────────┼───────────────┼───────────────┤
+│  Imports,     │  Flow         │  Zone         │  Fleet        │  ← charts (4 × 240 px)
+│  Exports &    │  Control      │  Capacity     │  Health       │
+│  Late         │               │               │               │
+└───────────────┴───────────────┴───────────────┴───────────────┘
 ```
 
-**Main view colour legend:**
+**Main view colours** (package numbers in the PKGS list have the same colours):
 
 | Colour | Meaning |
 |--------|---------|
 | Dark green area | Import zone |
 | Dark blue area | Storage zone |
 | Dark red area | Export zone |
-| Amber dots (perimeter) | Charging stations |
+| Amber dots | Chargers |
 | White dots | Robots |
-| Slate-blue dots | Idle packages (on-time, no assignment) |
-| Lime-green dots | Packages with an assigned robot & target (move planned) |
-| Cyan dots | Packages being carried by a robot |
-| Magenta dots | Overdue packages with no plan |
-| Pink dots | Overdue packages assigned/en-route |
-| Lavender dots | Export zone, idle, deadline 10–60 s |
-| Bright lavender dots | Export zone, idle, deadline < 10 s |
-| Faint white tint (main view) | Road network overlay (branch / collector / arterial, increasing brightness) |
-| Warm amber tint (main view) | Plaza overlay (charger-cluster gathering zones) |
+| Slate-blue dots | Packages waiting, on time |
+| Lime-green dots | Packages with a move planned |
+| Cyan dots | Packages being carried (hidden under the robot in the main view); in storage the cyan fades for a second after they are put down |
+| Magenta dots | Late packages with no move planned |
+| Pink dots | Late packages with a move planned |
+| Lavender dots | Packages in export, more than 10 s before their deadline |
+| Bright lavender dots | Packages in export, about to be collected |
+| Faint white tint | Roads, brighter for higher tiers |
+| Faint blue tint | Plazas |
 
-**Info panel** (4 columns × 240 px) shows:
-- **ROBOTS** — top-7 active robots (sorted by task urgency) + top-7 lowest-battery robots, colour-coded by state. Includes `[−]` / `[+]` buttons for live fleet scaling.
-- **CHARGERS** — charger status + fleet Power Policy summary (avg battery, drain, smoothed/raw pressure, smoothed/raw threshold, working/charging/idle counts), plus mode buttons (`ECO`, `BAL`, `PERF`) for live power-policy override.
-- **SIM STATS** — elapsed time, loop count, exports, package count, robot count, zone fill levels with rates, zone utilization, optimizer status, and flow-policy buttons (`STDY`, `BAL`, `THRU`) for live flow-control override.
-- **PACKAGES** — all packages sorted by deadline urgency with zone, target, carrier, status, weight, item name and destination.
+**Small views:**
+- *Chargers*, *Packages* — where each of them is
+- *Robots* — each robot and its route, coloured by how fast it can drive there
+- *Pkg Tgts* — arrows from each package to where it is going
+- *Zone Map* — the zones as painted, how full each one is (packages standing there, not those on their way), and the painting controls
+- *Heatmap* — recent robot traffic in colour, the whole run's in grey, with roads and plazas on top, and dots for the busy spots the roads join
+- *Deadlines* — packages by time left: late (`OVR`), under 10 s (`CRIT`), under 30 s (`URG`), under 60 s (`NRML`), longer (`CMFT`)
+- *Fleet Batt* — the robots' batteries, lowest first, as many as there is room for, with the charging threshold as a dashed line and a mark for charging (`C`), on the way to a charger (`E`), too low for new work (`S`) or carrying a package (`P`). The figures above the bars have letters of their own: the threshold (`T`, now/heading for), the share of the chargers taken (`P`, smoothed/now), power saved (`E-`), robots below the threshold (`N`) and chargers taken (`C`). A charger is taken from the moment a robot is sent to it
+- *Flow Ctrl* — the limit against the highest it can be, the packages against the limit, packages for each robot, packages waiting outside (and those refused because too many were), idle robots, late packages, packages collected in the last minute, and the average time from arrival to export
 
-All text is clipped to its column boundary with overflow protection.
+**Lists:**
+- **ROBOTS** — robots sorted by what they are doing, then the 11 with the lowest battery
+- **CHARGERS** — each charger and its robot, then the fleet: battery, drain, power saved, chargers in use, charging threshold, and what the robots are doing
+- **SIM STATS** — time, ticks, seed, packages exported, on time and late, how full each zone is, the last change of the zones, and the method used for each job
+- **PKGS** — the 22 most urgent packages: time left, age, zone, target zone, robot, state, weight, item and destination
 
-**Keyboard shortcuts:**
+**Charts:**
+- *Imports, Exports & Late* — packages imported, exported and late, as lines since the left edge of the chart and as totals in numbers, and packages late now
+- *Flow Control* — the limit, packages collected in the last minute, average delivery time, and share of packages late now
+- *Zone Capacity* — how full each zone and the whole warehouse are, robots and cells in each zone, and how much of the floor is road
+- *Fleet Health* — average battery, and how many robots are working, charging and idle
 
-| Key | Action |
-|-----|--------|
-| `H` | Toggle traffic heatmap overlay |
-| `R` | Toggle road network overlay |
-| `P` | Toggle plaza overlay |
-
-**Chart strip** (4 charts × 240 px) shows a dynamically growing time window (starts at 30 s, expands to 30 min):
-- *Exports & Overdue* — cumulative exports (+ rate), total late (+ rate), and current instantaneous overdue count (+ rate)
-- *Flow Control* — import cap, throughput/min, avg delivery time, overdue % (fixed 0–100 scale)
-- *Zone Capacity* — live fill bars for import / storage / export with count, rate, and occupancy percentage
-- *Fleet Health* — mean battery % (+ rate), working robots (actively delivering/moving), robots charging (+ rate), idle count
-
-**Top-right panels:**
-- *Deadlines* — 5-band urgency histogram (OVR/CRIT/URG/NRML/CMFT) with per-band count and percentage
-- *Fleet Batt* — horizontal bar chart showing every robot's battery level sorted ascending, with status indicators (charging/en-route/saving/carrying), a dynamic threshold line, and a compact Power Policy readout
-- *Flow Ctrl* — live flow-control readout with cap-utilisation bar, package-count bar, pipeline depth, pkg/bot ratio, idle/overdue counts, throughput/min, and avg delivery time
+In the lists, the place of a robot or package is `impo`, `stor`, `expo`, `road` (robots only), or `open` for anywhere else, and `>` is where it is going.
 
 ---
 
-## Requirements
+## Methods
 
-- Python 3.9+
-- See [requirements.txt](requirements.txt)
+Each job is done by a method that can be exchanged. The ones in bold are the defaults: where a comparison showed a clear difference, the one that did best. Those with a button can be changed there while it runs, and all of them in [`settings.toml`](#configuration).
+
+| Job | Button | Method | What it does |
+|-----|--------|--------|--------------|
+| `charging` | `ECO` | `eco` | Charges earlier: threshold 40–55 % |
+| | `BAL` | **`balanced`** | Threshold 35–55 % |
+| | `PERF` | `performance` | Charges later: threshold 32–45 % |
+| `flow` | `STDY` | `steady` | Aims for 3 packages for each robot |
+| | `BAL` | `balanced` | Aims for 4 |
+| | `THRU` | **`throughput`** | Aims for 6 |
+| `placing` | `RND` | `random` | Any free cell in the zone, which spreads packages out |
+| | `NEAR` | **`nearest`** | The free cell closest to the package |
+| | `EDGE` | `zone_edge` | The closest free cell on the edge of the zone |
+| `zones` | `AUTO` on | **`rebalance`** | Full zones take cells from empty ones |
+| | `AUTO` off | `fixed` | Zones stay as painted |
+| `assigning` | | **`nearest`** | The most urgent package gets the nearest robot |
+| | | `shortest` | The shortest trip to a package comes first, however urgent it is |
+| | | `any` | The most urgent package gets the first free robot, wherever it is |
+| `routes` | | **`fastest`** | The route that takes the least time |
+| | | `roads` | Prefers roads, and stays further out of heavy traffic |
+| | | `shortest` | The shortest route around other robots |
+| `roads` | | **`grow`** | Roads grow where robots drive |
+| | | `none` | No roads |
+| `arrivals` | | **`on_demand`** | A package comes whenever there is room for one |
+| | | `steady` | Packages come at random moments, on average so many a minute |
+
+### Comparing Methods
 
 ```
-pip install -r requirements.txt
+python -m warehouse_sim run --minutes 10 --seed 1
+python -m warehouse_sim compare flow
+python -m warehouse_sim compare charging=eco,balanced routes --seeds 10
 ```
 
-> `ctypes` (standard library, Windows) is used for the borderless Win32 window. The sim runs on Windows only in its current form.
+`run` simulates without a window and prints the score. `compare` runs every combination of the methods named, on the same packages and over several seeds, and lists the best first: packages on time, how late the others were, and the distance and energy for each package. A difference that may be chance is marked `not clear`; more seeds (`--seeds 10`) can make it clear. Packages arrive steadily in a comparison, 60 a minute; `--set arrivals.per_minute=130` makes it harder. How packages arrive cannot be compared. `python -m warehouse_sim compare --help` lists the options.
 
----
+A package is on time if it is already waiting in export when its deadline comes. One that was turned away, because too many were waiting outside, is not.
 
-## Quick Start
+## Custom Maps
 
-```bash
-python main.py
-```
+Three images in `resources/` set the layout. They can be any size: each is stretched over the grid.
 
-Press **Ctrl-C** in the terminal to exit (the window is borderless/frameless — there is no close button by default).
+| File | Sets | Colours |
+|------|------|---------|
+| `zone_map.png` | Zones | Green is import, blue or cyan is storage, red is export |
+| `charger_map.png` | Where chargers may appear | Any strong colour |
+| `robot_map.png` | Where robots may appear | Any strong colour |
 
-## Development Checks
+Black, white, grey and very pale or very dark shades are neutral, or not used. In the zone map, stay with plain green, blue and red: yellow, olive and turquoise are neutral, but pink, brown and some oranges count as red, and bluish purples as blue.
 
-```bash
-python -m pytest -q
-python -m pytest tests/test_gamedraw_snapshot.py -q
-```
+To make a zone map, copy `zone_map_default.png` over `zone_map.png` and paint it in any image editor. Keep a copy of the supplied `zone_map.png` if you may want it back. The `*_example.png` images only explain the colours. Do not paint on those: their labels and legend would be read as part of the map.
 
-The snapshot tests guard the OpenCV dashboard render output. Before making a manual zip/archive, preview ignored generated files with `git clean -ndX`; if the preview only contains caches/logs you do not need, `git clean -fdX` removes them.
-
----
+`l` applies the maps again while it runs. Zones change at once, chargers move, and new robots appear in the new places. Without the files, the zones are three bands and robots and chargers appear around the edge.
 
 ## Configuration
 
-All key parameters live in a few focused places:
+[`settings.toml`](settings.toml) holds every setting with its default and what it means: the size of the floor, the number of robots and chargers, the methods, the seed, how fast it runs, and more. Change a value there and start it again. A mistake is reported by name.
 
-**`main.py` — `MainGame._init_constants()` / `_init_warehouse()`**
+To try something without changing the file, set it on the command line, with or without a window:
 
-| Parameter | Default | Effect |
-|-----------|---------|--------|
-| `warehouse_res` | `(80, 70)` | Grid cell dimensions (width × height) |
-| `warehouse_windowRes` | `(320, 280)` | Display size of main view (4× upscale) |
-| `sim_frametime` | `1/40` | Simulation tick rate (s) |
-| `draw_frametime` | `1/15` | Display repaint rate (s) |
-| `robotsMaxQuantity` | `18` | Initial app fleet target passed to `Warehouse` |
+```
+python main.py --set robots.count=30 --set methods.routes=shortest --seed 7
+python main.py --settings my_settings.toml
+```
 
-**`data/ui/layout.py` — `PanelGeometry`**
+A settings file of your own only needs what differs from the defaults. Paths in it start from the folder it is in, and those given with `--set` from the folder you are in.
 
-| Parameter | Default | Effect |
-|-----------|---------|--------|
-| `panel_h` | `255` | Info panel height (px) |
-| `chart_h` | `145` | Chart strip height (px) |
+**New kinds** of robot, charger and package, and new charging and flow methods, are only numbers. In a file of your own, this adds a slow, strong robot, one for every three standard ones (in `settings.toml` itself, change the `mix` that is there under `[robots]`):
 
-**`data/warehouse/warehouse.py` — `Warehouse.__init__`**
+```toml
+[robot_types.heavy]
+max_speed = 10.0
+loaded_speed = 1.0
+loaded_drain = 1.1
 
-| Parameter | Default | Effect |
-|-----------|---------|--------|
-| `robotsMaxQuantity` | `60` | Max robots in simulation |
-| `chargersMaxQuantity` | `10` | Max charging stations |
-| `packagesMaxMoveQuantity` | `120` | Max packages in the delivery pipeline at once |
-| `robotsTaskAssignmentMaxQuantity` | `1` | Max active package assignment per robot; each assignment still expands into multiple movement/action queue entries |
-| `_pkg_target_mode` | `nearest` | Target placement mode inside a destination zone (`random`, `nearest`, `zone_edge`) |
-| `_power_policy_mode` | `balanced` | Power policy profile (`eco`, `balanced`, `performance`) |
-| `_flow_pipeline_depth` | `4` | Packages per robot in the delivery pipeline (adjusted by flow policy) |
-
-Zone geometry (pad, thirds) is set in `data/warehouse/warehouse_init.py` → `init_zoneMap`.
-
-## Package Target Modes
-
-Package target placement inside a zone is live-switchable from the button group in the `PKGS` panel.
-
-- `random` spreads packages across the zone. This is best when the warehouse is dense or congested and you want to avoid edge clustering.
-- `nearest` picks the closest free cell in the target zone. This is best when minimizing immediate travel distance matters more than even distribution.
-- `zone_edge` picks the closest free cell on the target zone boundary. This is best for pipeline flow, because packages stage near the next likely handoff between import, storage, and export.
-
-The active mode also appears in the `SIM STATS` panel as `target:`, with a short rationale hint: `spread`, `min dist`, or `pipeline`.
-
-## Strategy Override Buttons
-
-Three strategy groups are now UI-selectable directly from the dashboard:
-
-- **Power Policy** (`CHARGERS` header): `ECO`, `BAL`, `PERF`
-  - `ECO`: larger battery buffers and earlier charging
-  - `BAL`: default profile
-  - `PERF`: lower buffers for higher utilization
-- **Flow Policy** (`SIM STATS` header): `STDY`, `BAL`, `THRU`
-  - `STDY`: lower pipeline depth (3 pkg/bot) for stability
-  - `BAL`: default pipeline depth (4 pkg/bot)
-  - `THRU`: higher pipeline depth (6 pkg/bot) for throughput
-- **Package Target Mode** (`PACKAGES` header): `RND`, `NEAR`, `EDGE`
-  - Controls placement strategy inside the destination zone
-- **Robot Count** (`ROBOTS` header): `[−]`, `[+]`
-  - `[−]`: decommission one robot (finishes tasks, returns to birth location, exits)
-  - `[+]`: spawn one new robot on the perimeter
+[robots]
+mix = { standard = 3.0, heavy = 1.0 }
+```
 
 ---
 
@@ -186,121 +204,152 @@ Three strategy groups are now UI-selectable directly from the dashboard:
 
 ```
 robot_warehouse_sim/
-├── main.py                          # Entry point, MainGame coordinator, composite display loop
-├── cvplt.py                         # Minimal OpenCV line-plot utility
+├── GOALS.md                     # What the simulation must be, and where it is heading
+├── LICENSE
+├── main.py                      # Starts the dashboard
+├── run.bat                      # The same, with a double click on Windows
+├── settings.toml                # Every setting
 ├── requirements.txt
-├── pyproject.toml                   # Pytest configuration
-├── run.bat                          # Windows convenience launcher
+├── pyproject.toml               # Package details, test and lint configuration
 ├── resources/
-│   ├── list_items.csv               # Item catalogue loaded at startup
-│   ├── list_addresses.csv           # Address list for package origin/destination
-│   ├── zone_map.png                 # (auto-generated) zone layout loaded at startup
-│   ├── zone_map_default.png         # Default generated zone layout
-│   ├── zone_map_example.png         # Paint/import example image
-│   ├── zone_map_round.png           # Alternative round/organic zone layout
-│   ├── charger_map.png              # (optional) custom charger spawn positions
-│   ├── charger_map_default.png      # Default charger spawn map
-│   ├── charger_map_example.png      # Charger map example image
-│   ├── robot_map.png                # (optional) custom robot spawn positions
-│   └── robot_map_example.png        # Robot map example image
-└── data/
-    ├── constants.py                 # Shared simulation constants and zone IDs
-    ├── functions.py                 # General utility functions (grid, perimeter, cardinal)
-    ├── functions_timeseries.py      # Rolling array helpers
-    ├── importer.py                  # CSV → Item / Address object loaders
-    ├── item.py                      # Item dataclass
-    ├── address.py                   # Address dataclass
-    ├── display/
-    │   └── display_functions.py     # Borderless Win32 window setup (Win32 API via ctypes)
-    ├── draw/
-    │   └── draw_warehouse.py        # OpenCV draw helpers (zones, robots, packages, arrows)
-    ├── paint/
-    │   ├── paint_handler.py         # Interactive zone painting UI (mouse + keyboard)
-    │   ├── map_importer.py          # PNG zone/spawn map loader and example generators
-    │   ├── zone_strategy.py         # Adaptive zone rebalancing (zone-swap only)
-    │   └── warehouse_optimizer.py   # Strategy orchestrator (tick budget, strategy dispatch)
-    ├── ui/
-    │   ├── formatters.py            # Pure display formatting helpers
-    │   ├── info_panel.py            # Four-column info-panel renderer
-    │   ├── layout.py                # Composite geometry and button layout helpers
-    │   ├── presenter.py             # Fleet/dashboard view-model helpers
-    │   └── styles.py                # Dashboard button/style dictionaries
-    └── warehouse/
-        ├── warehouse.py             # Core simulation engine — tick loop, flow control, scheduling
-        ├── warehouse_init.py        # Grid / zone / lane map initialisation
-        ├── warehouse_data.py        # Rolling timeseries data container
-        ├── warehouse_log.py         # Log record classes (Packages_Log, Robots_Log)
-        ├── pathfinder.py            # A* pathfinder with road preference and traffic awareness
-        ├── road_builder.py          # Physarum-inspired organic road network builder
-        ├── package.py               # Package dataclass
-        ├── package_functions.py     # Package spawn, target selection, deadline generation
-        ├── charger.py               # Charger dataclass
-        ├── charger_functions.py     # Charger spawn and placement
-        ├── robot.py                 # Robot dataclass with motion model
-        └── robot_functions.py       # Robot spawn and generation
+│   ├── list_items.csv           # Items a package can hold
+│   ├── list_addresses.csv       # Addresses packages come from and go to
+│   ├── zone_map.png             # The zones
+│   ├── zone_map_default.png     # Three plain bands, a clean start for a new map
+│   ├── zone_map_round.png       # Another layout to try
+│   ├── zone_map_example.png     # Explains the zone colours
+│   ├── charger_map.png          # Where chargers may appear (centre)
+│   ├── charger_map_default.png  # The same, around the edge
+│   ├── charger_map_example.png  # Explains the charger map
+│   ├── robot_map.png            # Where robots may appear (edge)
+│   └── robot_map_example.png    # Explains the robot map
+├── warehouse_sim/
+│   ├── __main__.py              # The commands
+│   ├── settings.py              # Every setting, its default and its limits
+│   ├── compare.py               # Runs without a window, and comparisons
+│   ├── log.py                   # The log file
+│   ├── engine/                  # The simulation; knows nothing of the dashboard
+│   │   ├── warehouse.py         # Everything put together, the order it acts in, and the controls
+│   │   ├── clock.py, chance.py  # Simulated time, and a random stream for each purpose
+│   │   ├── floor.py, maps.py    # What each cell is for, and reading that from images
+│   │   ├── catalogue.py         # Items and addresses
+│   │   ├── packages.py          # Packages, and who has each one
+│   │   ├── robots.py            # Robots and the fleet
+│   │   ├── chargers.py, power.py        # Chargers, batteries, and when to charge
+│   │   ├── arrivals.py, flow.py         # Packages coming in, and how many
+│   │   ├── planning.py, placing.py      # Which packages move, and to which cell
+│   │   ├── assigning.py                 # Which robot fetches which package
+│   │   ├── handling.py                  # Picking up, putting down, docking, parking
+│   │   ├── routes.py, motion.py         # Finding a way, and driving it
+│   │   ├── roads.py, zones.py           # Roads that grow, zones that resize
+│   │   └── collection.py, tally.py      # Packages leaving, and the score
+│   └── dashboard/               # The window; only reads the simulation, except in controls.py
+│       ├── window.py, screen.py         # The loop that keeps the speed, and the window itself
+│       ├── dashboard.py, scene.py       # The picture as a whole, and what panels draw it from
+│       ├── controls.py                  # Buttons, painting and keys
+│       ├── frame.py, history.py         # The figures of one moment, and of the last 30 minutes
+│       ├── layout.py, theme.py          # Where everything is, colours and names
+│       ├── widgets.py, words.py         # Text, bars, buttons and charts; numbers in few characters
+│       └── panels/                      # One file for each panel, or for a few that are alike
+└── tests/
 ```
 
 ---
 
-## Additional Systems
+## How It Works
 
-### Decommission
+### Removing Robots
 
-Robots can be retired gracefully via `set_robot_count()` or the `[−]` / `[+]` buttons on the ROBOTS header.  The system flags excess robots as `decommissioning`, lets them finish current tasks, then pathfinds back to the robot's original spawn location (`birthLocation`) and removes them from the simulation.  If no birth location is available it falls back to the nearest perimeter cell.  Flow configuration rescales automatically.
+`-` retires the least busy robots. Each finishes the delivery or the charging it is on, drives back to the cell where it came in, and is removed. Robots still on their way out are kept when more are wanted again.
 
-### Idle Parking
+### Idle Robots
 
-Robots that finish all tasks and remain in a zone (import/storage/export) are sent to the nearest neutral (`ZONE_NONE`) cell at end-of-tick.  This prevents idle robots from blocking zone slots.
+A robot with nothing to do waits on the nearest neutral cell that is free and has no road on it, so that it does not block packages or other robots. It moves on when another robot has to pass, to a cell that is on no robot's route, in a zone if no neutral one is left. While few chargers are in use, idle robots below 70 % charge.
 
-### Delivery Cooldown
+### Low Battery
 
-After a package is dropped off, a 2-second cooldown prevents instant re-pickup.  This avoids the ping-pong problem where a robot drops a package in storage then immediately picks it up again.
+Below 20 % a robot takes no new package, and drives slower as its battery runs down, to a quarter of its top speed, but it never stops for lack of power. When it falls to 8 % it puts down the package it carries, for another robot to take. With `eco` the two levels are 25 % and 10 %, with `performance` 15 % and 6 %.
 
-### Head-on Deadlock Avoidance
+While more than half of the chargers are in use, all robots use less power: 16 % less when every charger is (22 % with `eco`, 12 % with `performance`).
 
-Two mechanisms: (1) A* pathfinder treats other robot positions as soft-cost cells (cost 4.0), routing around occupied paths where possible.  (2) When two robots detect a head-on collision, the lower-numbered robot yields by stepping perpendicular.
+### Planning
 
-### Pathfinding
+At most three moves are planned ahead for each robot that can work, or six if that is more, so that plans do not get old. The cell a package goes to is promised to it. Only an urgent package can take that cell over, when export is full. When the floor changes under a plan, the package gets another cell. A package that has just been put down is left alone for 2 seconds.
 
-Dense A* pathfinder: 8-direction, octile heuristic (0.6× for admissibility with road discounts), every-cell waypoints.  Speed profiling annotates each waypoint with a planned speed based on turn severity (corner-only limits: ≥120°→20%, ≥90°→28%, ≥60°→40%, ≥25°→52% of maxVelocity).  Road preference multipliers steer robots toward higher-tier roads; traffic congestion costs (up to 1.5) discourage heavily used cells.
+### Avoiding Collisions
 
-### Traffic-Aware Road Network
+Two robots are never in the same cell. Routes treat cells with another robot as expensive, so they usually go around. When two robots meet head-on, the one with the lower number steps aside, or backs up where there is no room for that, and robots queueing behind it back up with it. If it cannot, as at the end of a dead end, it goes first from then on. A robot that stays blocked first looks for a new route, then steps around what is in its way.
 
-A Physarum-inspired organic road builder runs periodically (gated on all robots having charged at least once):
+### Routes and Speed
 
-1. **Traffic observation** — cumulative lifetime traffic (`traffic_total`) and an exponential moving average (`traffic_ema`, 60 s half-life) are recorded per cell.
-2. **Hotspot detection** — Gaussian blur + non-maximum suppression finds traffic centroids (max 10).
-3. **MST + kNN routing** — minimum spanning tree plus 1 nearest-neighbour shortcut edge connects hotspots; A* paths are computed frame-by-frame (3 per tick) with a flat turn penalty (1.8) and Ramer–Douglas–Peucker smoothing (ε = 2.5).
-4. **Tier classification** — accumulated flow determines branch (50th pct), collector (70th pct), and arterial (90th pct) tiers.
-5. **Road widening** — genuinely thin (1-cell-wide) segments are widened to exactly 2 cells.
-6. **Plaza detection** — dense traffic clusters and charger-adjacent areas are merged into plaza zones (warm-amber tint).
-7. **Zone erasure / restoration** — roads inside zones are erased; roads in neutral space are preserved; displaced robots are evicted.
+Routes use A* in 8 directions. With `fastest`, a cell costs the time it takes to cross it, so a detour over a road is taken when it is quicker:
+
+| Cell | Speed |
+|------|-------|
+| Arterial or collector road | 100 % |
+| Branch road | 85 % |
+| Neutral floor | 70 % |
+| Inside a zone | 35 % |
+
+Busy cells and turns cost a little extra. Robots slow down for corners (to 52 % of top speed for a 45° turn, 28 % for 90°, 20 % for sharper ones), for the last cells before their goal, and when carrying a package (to 92 %).
+
+### Road Network
+
+A road builder inspired by *Physarum* (slime mould) starts once every robot has charged, and waits for new robots to have done so too. It builds the roads again after 1 minute, then less and less often, down to every 5 minutes:
+
+1. **Traffic** — the time robots spend driving in each cell is counted, over the whole run and lately (halved every 60 s). Robots that have not carried a package yet do not count.
+2. **Busy spots** — up to 10 of the busiest places are found, further apart on a larger floor.
+3. **Connections** — the spots are joined by a minimum spanning tree. Its links are routed with A*, a few in each tick, and straightened.
+4. **Tiers** — cells become branch, collector or arterial roads above the 50th, 70th and 90th percentile of the flow through them.
+5. **Width** — roads one cell wide become two cells wide, and loose ends go.
+6. **Plazas** — compact busy areas, and the surroundings of grouped chargers, become plazas.
+7. **Zones** — roads and plazas are cut back to a quarter of each zone, where they are used least. Packages under them are moved, except in export, where they wait to be collected. When a road goes, its cells are part of the painted zone again.
+
+Roads save the most driving time and energy on a large floor, where trips are long.
 
 ---
 
-## Known Issues
+## Development
 
-- When the export zone fills completely, already-planned package movements are not cancelled or re-prioritised in real time; robots may continue heading toward a full export zone until the next scheduler pass.
-- Robots are assigned packages deadline-first without considering proximity; a robot far from a package may be assigned over a nearer idle robot.
+```
+pip install pytest ruff
+python -m pytest -q
+python -m ruff check .
+python -m ruff format .
+```
+
+Add `-m "not slow"` to pytest to leave out the long runs. The tests run the real simulation from a seed, and `tests/consistency.py` says what must be true after every tick. They check the dashboard's figures, places and controls, but not its looks, so look at the window after changing those.
+
+**A new method** for assigning, placing, routes or arrivals is a function, class or set of costs added to the table in its file (`ASSIGNING`, `PLACING`, `ROUTES`, `ARRIVALS`). From then on it can be chosen by name, and compared (except for arrivals). A new panel is a file in `dashboard/panels/`, a line in the table there, and a place in `layout.py`.
+
+To pack the committed files without caches and logs:
+
+```
+git archive --format=zip -o robot_warehouse_sim.zip HEAD
+```
 
 ## Limitations
 
-- Windows-only: borderless window setup uses Win32 via `ctypes`.
-- No obstacle support: the grid is fully traversable with no walls or blocked cells.
-- Zone painting and auto-zoning operate on a flat 2D grid; non-rectangular or multi-level layouts are not supported.
+What is still missing from the goals is listed in [GOALS.md](GOALS.md#not-met-yet).
+
+- Only tried on Windows, with Python 3.12. On Linux and macOS it opens an ordinary window with a frame.
+- It runs from its own folder. Installed as a package (`pip install .`) it would not find its maps and lists.
+- No obstacles: apart from the chargers, robots can drive over every cell.
+- One flat, rectangular grid. Zones on it can have any shape, but there are no levels.
+- `dashboard.main_view` makes the pictures larger, but not the text.
 
 ## Future Directions
 
+The full list of ideas. [GOALS.md](GOALS.md) says what the simulation must be, and what the largest of these ask of its design.
+
 ### Scheduling & Capacity Optimisation
 - Optimisation calculations for managing zone capacities, fleet sizes, and time-based throughput targets.
-- Dynamic priority switching when export is full: cancel or re-route in-flight package movements based on real-time zone capacities rather than waiting for the next scheduler tick.
-- Dynamically adaptive zone shapes and sizes — e.g., complex non-rectangular footprints (spirals, L-shapes, multi-level). In real life, a 3D helical layout could exploit gravity to move packages passively from import → storage → export.
-- Dispatch robots to the nearest available charger rather than any idle charger.
+- Zones that change shape by themselves beyond today's cell swaps, and layouts with several levels. In real life, a 3D helical layout could exploit gravity to move packages passively from import → storage → export.
 - Allow swapping lower-priority packages out of export to unblock higher-priority ones.
 - **Package location swap** — operator-initiated or scheduler-driven swap of two packages' grid positions (e.g. re-slot a high-urgency package into a more accessible cell), dispatching the minimum robot pair needed to exchange them atomically.
 
 ### Traffic & Fleet Navigation
-- Collision avoidance between robots.
+- Planning around where other robots are going to be, not only where they are now.
 - 3rd-party fleet navigation/traffic/planning management integration.
 - Dynamic real-time optimisation solver for fleet assignment.
 - AI / LLM / VLM-powered real-time warehouse management layer.
@@ -311,11 +360,11 @@ A Physarum-inspired organic road builder runs periodically (gated on all robots 
 ### Fleet Characteristics
 - Robot health, defects, wear, scheduled maintenance, repair, and recovery simulation.
 - Robot-carries-robot recovery for dead/stranded units.
-- Varied robot types: different movement styles, speeds, carrying capacities, and navigation systems.
+- Robot types that differ in more than numbers: movement styles, carrying capacities, and navigation systems.
 - Per-robot cost model (purchase, energy, maintenance).
 - Movement type/style simulation: wheeled, legged, aerial.
 - Individual robot navigation and sensory/vision system simulation.
-- Dynamic task-priority counts per robot (currently one active package assignment per robot, expanded into multi-step action queues).
+- Several packages planned for one robot, in an order that can change (now it has one at a time).
 - AI / LLM / VLM-based individual robot decision-making.
 
 ### Package Characteristics
@@ -336,13 +385,14 @@ A Physarum-inspired organic road builder runs periodically (gated on all robots 
 
 ### Interfaces & Display
 - Dark mode, light mode, and high-contrast accessibility modes.
+- Text that grows with the window.
 - Graphics/display optimisation for local system (async rendering, GPU acceleration).
-- Cross-platform window management (remove Win32 dependency).
-- Continue hardening all text/number fields against display overflow for multi-decade runs.
 
 ### Simulation Fidelity
 - Finances simulation (operating costs, revenue per export, penalty for late deliveries).
-- Data-driven and configurable scheduling behaviours.
 - Self-healing systems: automatic fault detection, workaround routing, and recovery.
 - Robot and charger random fault simulation.
 
+## License
+
+MIT, see [LICENSE](LICENSE).
