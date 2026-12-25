@@ -8,14 +8,16 @@ https://github.com/user-attachments/assets/5e9a1aa5-320e-4aa3-a2d9-9d493e5cc5b6
 
 ## Quick Start
 
-Needs Python 3.11 or newer. Clone or download this repository, then in its folder:
+Needs Python 3.11 or newer. Clone or download this repository.
+
+**On Windows**, double-click `run.bat`. If the two packages it needs are missing, it asks before it downloads them (about 50 MB), and puts them in the folder `.venv` beside it. In a terminal, `run.bat` takes everything that `python main.py` and `python -m warehouse_sim` take below, and uses those packages.
+
+**Anywhere**, in its folder:
 
 ```
 pip install -r requirements.txt
 python main.py
 ```
-
-On Windows, once the packages are installed, double-clicking `run.bat` starts it too.
 
 Press **ESC** in the window, or **Ctrl-C** in the terminal, to exit. On Windows the window has no frame, so there is no close button. A log is written to `warehouse.log` in the project folder (at most four files of 5 MB).
 
@@ -340,7 +342,7 @@ robot_warehouse_sim/
 ├── GOALS.md                     # What the simulation must be, and where it is heading
 ├── LICENSE
 ├── main.py                      # Starts the dashboard
-├── run.bat                      # The same, with a double click on Windows
+├── run.bat                      # The same on Windows, and installs what is missing if you agree
 ├── settings.toml                # Every setting
 ├── requirements.txt
 ├── pyproject.toml               # Package details, test and lint configuration
@@ -516,7 +518,7 @@ Add `-m "not slow"` to pytest to leave out the long runs. The tests run the real
 1. Every test, the long runs too, and both `ruff` commands.
 2. If something behaves differently: `python -m warehouse_sim measure`, and put the table it prints under [What Was Measured](#what-was-measured), with what it changes in the text.
 3. `python -m warehouse_sim speed`, and again with `--set robots.count=60`, while the computer has little else to do. The simulation should keep its 40 ticks a second.
-4. Look at the window, on the supplied map and on a small floor, with 18 and with 60 robots.
+4. Start it with a double click on `run.bat`, and look at the window, on the supplied map and on a small floor, with 18 and with 60 robots.
 5. In [GOALS.md](GOALS.md), take out of "Not met yet" what was closed, and add what was found.
 
 **A new floor** to compare on is an entry in `floors.py`. From then on it is measured, and tested for robots that get stuck.
