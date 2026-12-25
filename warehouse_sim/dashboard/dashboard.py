@@ -4,6 +4,7 @@ import numpy as np
 
 from warehouse_sim.dashboard import frame, theme
 from warehouse_sim.dashboard.controls import Controls
+from warehouse_sim.dashboard.glide import Glides
 from warehouse_sim.dashboard.history import History
 from warehouse_sim.dashboard.layout import Layout
 from warehouse_sim.dashboard.panels import PANELS
@@ -20,19 +21,30 @@ class Dashboard:
         self.layout = Layout(settings.main_view)
         self.controls = Controls(warehouse, self.view, self.layout)
         self.history = History()
+        self._glides = Glides()
         self.ticks_per_second = 0.0  # as measured by whoever runs it
 
     def tick(self) -> None:
         """Move the simulation on by one tick, and keep its figures once a simulated second."""
         self.warehouse.tick()
+        self._glides.update(self.warehouse.fleet, self.warehouse.clock.tick_length)
         if self.warehouse.clock.every(1.0):
             self.history.add(frame.figures(self.warehouse))
 
-    def draw(self) -> np.ndarray:
-        """A picture of this moment.  Drawing changes nothing."""
+    def draw(self, since_tick: float = 1.0) -> np.ndarray:
+        """A picture of this moment, *since_tick* of a tick after the last one.
+
+        Only where robots are drawn depends on that.  Drawing changes nothing.
+        """
         width, height = self.layout.size
         picture = np.zeros((height, width, 3), dtype=np.uint8)
-        scene = Scene(frame.take(self.warehouse), self.history, self.view, self.ticks_per_second)
+        scene = Scene(
+            frame.take(self.warehouse),
+            self._glides.spots(self.warehouse.fleet, since_tick),
+            self.history,
+            self.view,
+            self.ticks_per_second,
+        )
         for name, place in self.layout.panels.items():
             panel, part = PANELS[name], place.of(picture)
             panel.draw(part, scene)

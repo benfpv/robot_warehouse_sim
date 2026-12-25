@@ -5,12 +5,13 @@
 
 [methods]                   # how each job is done; the README says what each method does
 arrivals = "on_demand"      # on_demand, steady
-assigning = "nearest"       # nearest, shortest, any
+assigning = "weighed"       # weighed, nearest, shortest, any
 charging = "balanced"       # one of the charging_policies below
+driving = "curves"          # curves, cells
 flow = "throughput"         # one of the flow_policies below
 placing = "nearest"         # nearest, random, zone_edge
 roads = "grow"              # grow, none
-routes = "fastest"          # fastest, roads, shortest
+routes = "fastest"          # fastest, smooth, roads, shortest
 zones = "rebalance"         # rebalance, fixed
 
 [simulation]
@@ -34,11 +35,12 @@ addresses = "resources/list_addresses.csv"
 mix = { standard = 1.0 }    # share of each of the package_types
 settle_time = 2.0           # a package that was just put down is left alone for this long
 urgent_time = 30.0          # with less time left than this, a package goes straight to export
+longest_row = 3             # packages side by side; with more, more fit in, but robots go further
 
 [planning]
 moves_per_robot = 3.0       # moves planned ahead for each robot that can work
 least_moves = 6             # for a small fleet: this many, if that is more
-replan_after = 5.0          # a plan no robot has come for by then is made again
+detour_per_second = 2.0     # cells further a robot goes for a package with a second less left
 
 [robots]
 count = 18                  # at the start
@@ -66,7 +68,7 @@ smallest = 50               # cells a zone always keeps
 
 [dashboard]
 main_view = [320, 280]      # width and height in pixels; the other panels follow
-redraws = 15                # most redraws per second
+redraws = 30                # most redraws per second; more look smoother and cost more
 
 [log]
 file = "warehouse.log"
@@ -77,7 +79,9 @@ level = "DEBUG"             # the least important messages kept: DEBUG, INFO, WA
 [robot_types.standard]
 max_speed = 20.0            # cells per second
 min_speed = 4.0             # the slowest it moves, for the last cell before a stop
-acceleration = 80.0         # cells per second, gained or lost each second
+acceleration = 80.0         # cells per second, gained each second
+braking = 80.0              # the same, lost when it slows down
+cornering = 80.0            # the same, to the side: limits its speed in curves (driving = "curves")
 loaded_speed = 0.92         # share of its speed left when carrying
 start_battery = [80.0, 100.0]  # these pairs are the lowest and highest: each robot differs
 charge_rate = [40.0, 60.0]  # % per second at a charger
@@ -126,8 +130,8 @@ saving_time = 0.7
 saving = 0.12
 
 [flow_policies.steady]
-per_robot = 3.0             # packages in the building for each robot
-memory = 33.0               # packages over which delivery times and the late share are averaged
+per_robot = 3.0             # packages in the building for each robot, if they can be handled
+memory = 33.0               # packages over which delivery times, lateness and work are averaged
 
 [flow_policies.balanced]
 per_robot = 4.0

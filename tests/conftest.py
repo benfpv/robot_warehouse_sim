@@ -4,7 +4,10 @@ import pytest
 from consistency import problems
 
 from warehouse_sim.engine.catalogue import Address, Item
+from warehouse_sim.engine.floor import Cell, Zone, cells_of
+from warehouse_sim.engine.motion import DRIVING
 from warehouse_sim.engine.packages import Package
+from warehouse_sim.engine.robots import Robot
 from warehouse_sim.engine.warehouse import Warehouse
 from warehouse_sim.settings import Settings
 
@@ -13,12 +16,31 @@ from warehouse_sim.settings import Settings
 PLAIN = {"zone_map": "none", "charger_map": "none", "robot_map": "none"}
 
 
+def only(warehouse: Warehouse) -> Robot:
+    (robot,) = warehouse.fleet
+    return robot
+
+
+def place(warehouse: Warehouse, robot: Robot, cell: Cell) -> None:
+    """Lift *robot* to *cell*, from where it has to find its way again."""
+    warehouse.fleet.move(robot, cell)
+    robot.route, robot.route_goal, robot.velocity = [], None, 0.0
+
+
+@pytest.fixture(params=list(DRIVING))
+def driving(request) -> str:
+    """For tests that have to pass in every way of driving."""
+    return request.param
+
+
 @pytest.fixture
 def build():
     """Makes a warehouse; settings are given like ``robots={"count": 2}``."""
 
-    def make(seed: int | None = 1, **values) -> Warehouse:
-        settings = Settings() if seed is None else Settings(seed=seed)
+    def make(
+        seed: int | None = 1, driving: str = Settings().methods.driving, **values
+    ) -> Warehouse:
+        settings = Settings(seed=seed).changed({"methods": {"driving": driving}})
         return Warehouse(settings.changed(values))
 
     return make
@@ -58,6 +80,17 @@ def put():
         warehouse.stock.add(package, cell)
         warehouse.tally.entered += 1
         return package
+
+    return add
+
+
+@pytest.fixture
+def fill(put):
+    """Puts packages in a zone, row by row, until no more fit."""
+
+    def add(warehouse: Warehouse, zone: Zone, seconds: float = 80) -> None:
+        while cells := cells_of(warehouse.stock.free_cells(zone)):
+            put(warehouse, cells[0], seconds)
 
     return add
 

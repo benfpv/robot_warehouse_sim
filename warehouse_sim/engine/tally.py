@@ -11,13 +11,16 @@ _WINDOW = 60  # seconds over which throughput is counted
 
 @dataclass(frozen=True)
 class Score:
-    """How well a run went.  Every strategy is judged by these."""
+    """How well a run went.  Every strategy is judged by these, and ranked by the first."""
 
+    on_time_per_minute: float  # packages waiting to be collected in time, over the whole run
     due: int  # packages whose deadline has come, with those that were turned away
-    on_time: float  # share of those that were waiting to be collected in time
+    on_time: float  # share of those that were waiting to be collected in time, 0 if none was due
     lateness: float  # seconds the others were late, on average, so far
     collected: int
+    collected_per_minute: float  # on time or late, over the whole run
     distance: float  # cells driven for each package collected
+    turns: float  # changes of direction for each package collected
     energy: float  # % of a full battery used for each package collected
 
 
@@ -36,6 +39,7 @@ class Tally:
         self.late_collected = 0  # packages collected that were late
         self.lateness = 0.0  # seconds those were late, added up
         self.distance = 0.0  # cells driven by all robots
+        self.turns = 0  # times a robot changed direction, by however much
         self.energy = 0.0  # % of a full battery used by all robots
         self.searches = 0  # routes looked for
         self._seconds: deque[int] = deque()  # packages collected in each recent second
@@ -72,7 +76,7 @@ class Tally:
             self.turned_away_due += 1
 
     @property
-    def per_minute(self) -> float:
+    def last_minute(self) -> float:
         """Packages collected in the last 60 whole seconds, or at that rate since the start."""
         self._catch_up()
         whole = min(self._second, _WINDOW)
@@ -102,11 +106,19 @@ class Tally:
         *lateness_left* seconds by now, added up.
         """
         late = self.late_collected + late_left
+        minutes = max(self._clock.now, self._clock.tick_length) / 60.0
         return Score(
+            on_time_per_minute=self.on_time / minutes,
             due=self.judged,
             on_time=self.on_time_share or 0.0,
             lateness=(self.lateness + lateness_left) / late if late else 0.0,
             collected=self.collected,
-            distance=self.distance / self.collected if self.collected else 0.0,
-            energy=self.energy / self.collected if self.collected else 0.0,
+            collected_per_minute=self.collected / minutes,
+            distance=self._for_each(self.distance),
+            turns=self._for_each(self.turns),
+            energy=self._for_each(self.energy),
         )
+
+    def _for_each(self, total: float) -> float:
+        """*total*, shared out over the packages collected."""
+        return total / self.collected if self.collected else 0.0

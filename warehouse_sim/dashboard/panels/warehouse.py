@@ -8,6 +8,7 @@ from warehouse_sim.dashboard.layout import Rect
 from warehouse_sim.dashboard.scene import Scene
 from warehouse_sim.dashboard.widgets import SMALL, FloorPicture, blend, darken, write
 from warehouse_sim.engine.floor import STORING_ZONES
+from warehouse_sim.engine.packages import State
 
 _ROAD_SHARES = np.array([0.0, 0.06, 0.10, 0.14])  # of the road colour, by tier
 _PLAZA_SHARE = 0.08
@@ -27,11 +28,12 @@ def draw(picture: np.ndarray, scene: Scene) -> None:
     floor = FloorPicture(picture, width, height)
     floor.show(cells)
     for charger in frame.chargers:
-        floor.dot(charger.cell, theme.CHARGER)
+        floor.thing(charger.cell, theme.CHARGER)
     for package in frame.packages:
-        floor.dot(package.cell, theme.package_colour(package))
+        if package.state is not State.CARRIED:  # those are under their robot
+            floor.thing(package.cell, theme.package_colour(package))
     for robot in frame.robots:
-        floor.robot(robot.cell)
+        floor.robot(scene.spots[robot.number])
     write(picture, "ESC: exit", picture.shape[1] - 48, 12, theme.FAINT, SMALL)
     _legend(picture)
 

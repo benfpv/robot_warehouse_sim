@@ -7,6 +7,7 @@ from random import SystemRandom
 from warehouse_sim.engine import catalogue, maps, roads, zones
 from warehouse_sim.engine.arrivals import ARRIVALS, PackageMaker, Receiving
 from warehouse_sim.engine.assigning import ASSIGNING, Dispatcher
+from warehouse_sim.engine.capacity import Capacity
 from warehouse_sim.engine.chance import Chance
 from warehouse_sim.engine.chargers import ChargerPark
 from warehouse_sim.engine.clock import Clock
@@ -14,7 +15,10 @@ from warehouse_sim.engine.collection import Collection
 from warehouse_sim.engine.floor import Cell, Floor, Zone
 from warehouse_sim.engine.flow import Flow
 from warehouse_sim.engine.handling import Handling, Parking
-from warehouse_sim.engine.motion import Motion
+from warehouse_sim.engine.limits import Limits
+from warehouse_sim.engine.motion import DRIVING, Motion
+from warehouse_sim.engine.navigation import Navigator
+from warehouse_sim.engine.obstacles import Obstacles
 from warehouse_sim.engine.packages import Stock
 from warehouse_sim.engine.placing import PLACING
 from warehouse_sim.engine.planning import Planner
@@ -35,6 +39,7 @@ def methods(settings: Settings) -> dict[str, dict]:
         "arrivals": ARRIVALS,
         "assigning": ASSIGNING,
         "charging": settings.charging_policies,
+        "driving": DRIVING,
         "flow": settings.flow_policies,
         "placing": PLACING,
         "roads": roads.METHODS,
@@ -61,15 +66,15 @@ class Warehouse:
         plan = maps.load(settings)
         self.floor = floor = Floor(settings.floor.width, settings.floor.height)
         floor.replace_zones(plan.zones)
-        self.stock = stock = Stock(floor, clock, settings.packages.settle_time)
+        self.stock = stock = Stock(settings.packages, floor, clock)
+        obstacles = Obstacles(floor, stock)
         self.fleet = fleet = Fleet(
-            settings.robots, settings.robot_types, plan.robots, floor, clock, chance
+            settings.robots, settings.robot_types, plan.robots, floor, obstacles, clock, chance
         )
         self.chargers = ChargerPark(
             settings.chargers, settings.charger_types, plan.chargers, floor, clock, chance
         )
         self.roads = RoadNetwork(settings.roads, chosen["roads"], floor, fleet, clock)
-        self.zones = Rebalancer(settings.zones, chosen["zones"], floor, stock, clock)
         self.power = Power(
             settings.chargers,
             chosen["charging"],
@@ -79,13 +84,17 @@ class Warehouse:
             clock,
             tally,
         )
-        self.flow = Flow(chosen["flow"], floor, fleet, clock)
+        capacity = Capacity(settings, floor, fleet, self.chargers, clock)
+        self.flow = Flow(chosen["flow"], stock, fleet, capacity, clock)
 
         goods = catalogue.load(settings.packages.items, settings.packages.addresses)
         maker = PackageMaker(settings.packages, settings.package_types, goods, clock, chance)
         arrivals = chosen["arrivals"](settings.arrivals, maker, clock, chance, tally)
-        self.receiving = Receiving(arrivals, floor, stock, self.flow, chance, tally)
+        self.receiving = Receiving(arrivals, floor, stock, fleet, self.flow, chance, tally)
         self.collection = Collection(stock, self.receiving, self.flow, clock, tally)
+        self.zones = Rebalancer(
+            settings.zones, chosen["zones"], floor, stock, self.receiving, clock
+        )
 
         self._planner = Planner(
             settings.planning,
@@ -98,11 +107,15 @@ class Warehouse:
             clock,
             chance.stream("placement"),
         )
-        self._dispatcher = Dispatcher(chosen["assigning"], stock, fleet, self.power)
+        self._dispatcher = Dispatcher(
+            settings.planning, chosen["assigning"], stock, fleet, self.power
+        )
         self._handling = Handling(stock, fleet, self.power, clock)
-        self._parking = Parking(floor, stock, fleet)
-        self._routes = RouteFinder(floor, chosen["routes"])
-        self._motion = Motion(floor, fleet, self.roads, self._routes, self.power, clock, tally)
+        self._parking = Parking(floor, stock, fleet, obstacles)
+        self._routes = RouteFinder(floor, obstacles, chosen["routes"])
+        limits = Limits(floor, self.power, clock)
+        navigator = Navigator(fleet, self.roads, self._routes, limits, clock, tally)
+        self.motion = Motion(chosen["driving"], obstacles, fleet, navigator, limits, clock, tally)
 
         _log.info("seed %d, methods: %s", self.seed, self.chosen)
 
@@ -124,6 +137,9 @@ class Warehouse:
         self.fleet.update()
         self.roads.update()
         self.zones.update()
+        # What robots have finished, before new work is given out: one that is done gets its next
+        # work, or a charger, and only without either does it set out for a place to wait
+        self._handling.update()
         # Packages
         self.flow.update()
         self.receiving.update()
@@ -131,9 +147,8 @@ class Warehouse:
         self._dispatcher.update()
         # Robots
         self.power.update()
-        self._handling.update()
         self._parking.update()
-        self._motion.update()
+        self.motion.update()
         self.collection.update()
         self.clock.advance()
 
@@ -168,6 +183,7 @@ class Warehouse:
         parts = {
             "assigning": self._dispatcher,
             "charging": self.power,
+            "driving": self.motion,
             "flow": self.flow,
             "placing": self._planner,
             "roads": self.roads,

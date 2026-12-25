@@ -9,6 +9,7 @@ from warehouse_sim.engine.clock import Clock
 from warehouse_sim.engine.floor import STORING_ZONES, Floor, Zone, cells_of
 from warehouse_sim.engine.flow import Flow
 from warehouse_sim.engine.packages import Package, Stock
+from warehouse_sim.engine.robots import Fleet
 from warehouse_sim.engine.tally import Tally
 from warehouse_sim.settings import Arrivals, Packages, PackageType
 
@@ -67,7 +68,10 @@ class ArrivalMethod(Protocol):
 
 
 class OnDemand:
-    """A package comes whenever there is room for one, so there is always enough to do."""
+    """A package comes whenever there is room for one, so there is always enough to do.
+
+    The faster packages leave, the more of them come.
+    """
 
     def __init__(
         self, settings: Arrivals, maker: PackageMaker, clock: Clock, chance: Chance, tally: Tally
@@ -83,8 +87,8 @@ class OnDemand:
 class Steady:
     """Packages come at random moments, so many a minute, however busy the warehouse is.
 
-    The same packages come at the same moments whatever the robots do, which makes
-    this the fair way to compare two methods.
+    The same packages come at the same moments whatever the robots do, so two methods can
+    be compared on exactly the same work.
     """
 
     def __init__(
@@ -111,19 +115,22 @@ ARRIVALS: dict[str, type[ArrivalMethod]] = {"on_demand": OnDemand, "steady": Ste
 
 
 class Receiving:
-    """Lets packages in, one a tick, while the limit allows it and there is a free cell."""
+    """Lets packages in, one a tick, while the limit allows it and there is a free cell, which no
+    robot is on or about to drive over."""
 
     def __init__(
         self,
         method: ArrivalMethod,
         floor: Floor,
         stock: Stock,
+        fleet: Fleet,
         flow: Flow,
         chance: Chance,
         tally: Tally,
     ):
         self._method = method
-        self._floor, self._stock, self._flow, self._tally = floor, stock, flow, tally
+        self._floor, self._stock, self._fleet = floor, stock, fleet
+        self._flow, self._tally = flow, tally
         self._draw = chance.stream("entrance")
 
     @property
@@ -131,15 +138,16 @@ class Receiving:
         """Packages outside, the first to come first."""
         return self._method.waiting
 
+    @property
+    def zone(self) -> Zone:
+        """Where packages are put when they come in: import, or without one, the next zone."""
+        return next((z for z in STORING_ZONES if self._floor.size(z) > 0), Zone.IMPORT)
+
     def update(self) -> None:
         cells = []
         if len(self._stock) < self._flow.limit:
-            cells = cells_of(self._stock.free_cells(self._zone()))
+            cells = cells_of(self._stock.free_cells(self.zone) & ~self._fleet.where())
         self._method.update(bool(cells))
         if cells and self.waiting:
             self._stock.add(self.waiting.popleft(), self._draw.choice(cells))
             self._tally.entered += 1
-
-    def _zone(self) -> Zone:
-        """Where packages are put when they come in: import, or without one, the next zone."""
-        return next((z for z in STORING_ZONES if self._floor.capacity(z) > 0), Zone.IMPORT)

@@ -1,6 +1,7 @@
 """Numbers and times in few characters."""
 
 import unicodedata
+from functools import lru_cache
 
 _UNITS = (  # seconds, one, several
     (31_557_600, "yr", "yrs"),
@@ -45,6 +46,7 @@ def number(value: float) -> str:
     return f"{value:.0f}"
 
 
+@lru_cache(maxsize=1024)  # the same few names come back in every picture
 def plain(text: str) -> str:
     """*text* in the letters that the font of the window has: without accents, and else a ``?``."""
     letters = (c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))

@@ -10,6 +10,7 @@ from warehouse_sim.dashboard.frame import RobotView
 from warehouse_sim.dashboard.scene import Scene
 from warehouse_sim.dashboard.theme import Colour
 from warehouse_sim.dashboard.widgets import FloorPicture, write
+from warehouse_sim.engine.floor import Spot
 
 _ROAD_LIGHT = 30
 _SLOW: Colour = (60, 80, 220)
@@ -25,15 +26,15 @@ def draw(picture: np.ndarray, scene: Scene) -> None:
     floor = FloorPicture(picture, width, height)
     floor.show(cells)
     for robot in frame.robots:
-        _route(picture, floor, robot)
+        _route(picture, floor, robot, scene.spots[robot.number])
     for robot in frame.robots:
-        floor.robot(robot.cell)
+        floor.robot(scene.spots[robot.number])
     _legend(picture)
 
 
-def _route(picture: np.ndarray, floor: FloorPicture, robot: RobotView) -> None:
-    """A line for each stretch of the route that is driven at the same speed."""
-    points = [floor.middle(cell) for cell in robot.way]
+def _route(picture: np.ndarray, floor: FloorPicture, robot: RobotView, spot: Spot) -> None:
+    """A line for each stretch of the route that is driven at the same speed, from *spot* on."""
+    points = [floor.middle(place) for place in (spot, *robot.way[1:])]
     done = 0
     for speed, stretch in groupby(robot.speeds):
         steps = len(list(stretch))

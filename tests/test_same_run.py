@@ -10,8 +10,8 @@ import warehouse_sim.engine
 from warehouse_sim.settings import Settings
 
 
-def test_same_seed_same_run(build):
-    first, second, other = build(seed=5), build(seed=5), build(seed=6)
+def test_same_seed_same_run(build, driving):
+    first, second, other = (build(seed=seed, driving=driving) for seed in (5, 5, 6))
     for warehouse in (first, second, other):
         warehouse.run(90)
     assert first.tally.collected > 50
@@ -84,11 +84,13 @@ def test_robots_are_the_same_whatever_else_changes(build, run, change):
     assert robots() == robots(**change)[:18]
 
 
-def test_time_does_not_depend_on_the_tick_rate(quiet, run):
+def test_time_does_not_depend_on_the_tick_rate(quiet, run, driving):
     """A robot takes as long for the same way at 40 ticks a second as at 160."""
     times = []
     for rate in (40, 160):
-        warehouse = quiet(simulation={"tick_rate": rate}, chargers={"top_up_pressure": 0.0})
+        warehouse = quiet(
+            driving=driving, simulation={"tick_rate": rate}, chargers={"top_up_pressure": 0.0}
+        )
         run(warehouse, 0.5)
         (robot,) = warehouse.fleet
         robot.battery, robot.parking = 100.0, (40, 35)

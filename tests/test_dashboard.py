@@ -1,6 +1,6 @@
 """The pictures: every figure agrees with the simulation, and drawing changes nothing."""
 
-from itertools import combinations
+from itertools import combinations, product
 
 import numpy as np
 import pytest
@@ -13,6 +13,7 @@ from warehouse_sim.dashboard.panels import PANELS
 from warehouse_sim.dashboard.panels.deadlines import Band, band_of
 from warehouse_sim.engine.floor import STORING_ZONES, Zone
 from warehouse_sim.engine.packages import State
+from warehouse_sim.engine.paths import REACH
 from warehouse_sim.engine.robots import Activity, Group
 from warehouse_sim.engine.warehouse import methods
 from warehouse_sim.settings import Settings
@@ -41,6 +42,7 @@ def test_figures_agree_with_each_other(build):
         assert figures["entered"] == figures["collected"] + figures["inside"]
         assert sum(figures[g.value] for g in Group) == figures["robots"] == len(now.robots)
         assert figures["charging"] == sum(c.charging for c in now.chargers)
+        assert figures["spare"] == warehouse.flow.spare <= figures["idle"]
         taken = sum(charger.robot is not None for charger in now.chargers)
         assert now.pressure_now == taken / len(now.chargers)
         assert figures["limit"] <= now.highest_limit
@@ -51,6 +53,7 @@ def test_figures_agree_with_each_other(build):
             standing = [p for p in now.packages if p.zone is zone and p.state is not State.CARRIED]
             assert figures[zone.name] == now.zone[zone].packages == len(standing)
             assert now.zone[zone].robots == sum(r.zone is zone for r in now.robots)
+            assert now.zone[zone].cells == (now.areas == zone).sum()
         carried = [p for p in now.packages if p.state is State.CARRIED]
         assert len(carried) == sum(r.carrying for r in now.robots)
         assert sum(z.capacity for z in now.zone.values()) == now.capacity
@@ -112,24 +115,28 @@ def test_figures_are_those_of_the_simulation(build):
     assert len(same) > len(drains) / 2  # the others began something else in that tick
 
 
-def test_a_zone_is_never_more_than_full(quiet, put):
-    """A road is laid under half of a full export zone, where the packages stay."""
+@pytest.mark.parametrize("rows", [1, 2, 6])
+def test_a_zone_is_full_when_no_more_fit_and_never_more_than_that(quiet, fill, rows):
+    """Then a road is laid under half of it, where the packages stay.  One cell in four of a row
+    has to stay free, and in a wide zone some more."""
     warehouse = quiet()
     warehouse.floor.zones[:] = Zone.NONE
-    cells = [(x, y) for x in range(30, 40) for y in range(30, 40)]
-    warehouse.paint(cells, Zone.EXPORT)
-    for cell in cells:
-        put(warehouse, cell, 80)
+    warehouse.paint(product(range(20, 60), range(30, 30 + rows)), Zone.EXPORT)
+    fill(warehouse, Zone.EXPORT)
+    inside = len(warehouse.stock)
+    assert inside == 30 * rows if rows < 3 else inside < 30 * rows
     roads = np.zeros_like(warehouse.floor.roads)
-    roads[30:35, 30:40] = 1
-    warehouse.floor.set_roads(roads, warehouse.floor.plazas)
-    export = frame.take(warehouse).zone[Zone.EXPORT]
-    assert (export.packages, export.capacity, export.share) == (100, 100, 1.0)
+    for _ in range(2):
+        export = frame.take(warehouse).zone[Zone.EXPORT]
+        assert (export.packages, export.capacity, export.share) == (inside, inside, 1.0)
+        roads[30:36, 20:40] = 1
+        warehouse.floor.set_roads(roads, warehouse.floor.plazas)
 
 
 def test_no_route_is_drawn_for_a_robot_that_stopped_on_the_way(quiet, run):
-    """Its package can be sent to the very cell it is on.  Afterwards it finds a new route."""
-    warehouse = quiet(chargers={"top_up_pressure": 0.0})
+    """From cell to cell, its package can be sent to the very cell it is on.  Afterwards it finds a
+    new route."""
+    warehouse = quiet(driving="cells", chargers={"top_up_pressure": 0.0})
     run(warehouse, 0.5)
     (robot,) = warehouse.fleet
     robot.parking = (40, 30)
@@ -139,20 +146,21 @@ def test_no_route_is_drawn_for_a_robot_that_stopped_on_the_way(quiet, run):
     run(warehouse, 20, lambda: robot.cell == (40, 30))
 
 
-def test_a_robot_that_leaves_its_charger_is_not_charging_any_more(quiet):
+def test_a_charger_is_taken_until_the_robot_on_it_can_leave(quiet):
+    """While it undocks as well, or the charger would look free with a robot standing on it."""
     warehouse = quiet()
     warehouse.run(1)
     (robot,) = warehouse.fleet
-    robot.battery = 25.0
-    docked = False
-    for _ in range(40 * 40):
+    robot.battery, seen = 25.0, []
+    while Activity.UNDOCKING not in seen or robot.activity is Activity.UNDOCKING:
         warehouse.tick()
-        assert (robot.activity is Activity.CHARGING) == (robot.charger is not None and robot.docked)
-        docked |= robot.docked
-        if docked and not robot.docked:
-            break
-    assert docked
-    assert not robot.docked
+        seen.append(robot.activity)
+        assert (robot.group is Group.CHARGING) == robot.docked
+        assert warehouse.chargers.in_use == (robot.group in (Group.CHARGING, Group.TO_CHARGER))
+        assert len(seen) < 40 * 40
+    assert seen.count(Activity.UNDOCKING) == pytest.approx(40, abs=1)  # its handling time
+    assert robot.battery >= 98.0
+    assert (robot.charger, robot.pause) == (None, 0)
 
 
 def test_the_most_urgent_package_comes_first(build):
@@ -163,8 +171,8 @@ def test_the_most_urgent_package_comes_first(build):
     assert left == sorted(left)
 
 
-def test_the_speed_of_each_step_of_a_route_is_known(build):
-    warehouse = build()
+def test_the_speed_of_each_step_of_a_route_is_known(build, driving):
+    warehouse = build(driving=driving)
     warehouse.run(20)
     robots = [r for r in frame.take(warehouse).robots if len(r.way) > 1]
     assert robots
@@ -245,6 +253,43 @@ def test_a_dot_fills_the_same_pixels_as_its_cell():
         assert np.array_equal(whole, dotted)
 
 
+@pytest.mark.parametrize("scale", [4, 12, 30])
+def test_robots_and_things_are_drawn_as_large_as_they_are(scale):
+    """So nothing is drawn on top of what it only drives past."""
+
+    def light(draw):
+        picture = np.zeros((9 * scale, 9 * scale, 3), dtype=np.uint8)
+        draw(widgets.FloorPicture(picture, 9, 9))
+        return picture.max(axis=2) / 255.0
+
+    robot = light(lambda floor: floor.robot((4, 4))) * 255.0 / max(theme.ROBOT)
+    thing = light(lambda floor: floor.thing((4, 4), (255, 255, 255)))
+    for shape in (robot, thing):
+        across = shape[int(4.5 * scale)].sum() / scale
+        assert across == pytest.approx(2.0 * REACH, abs=1.0 / scale)
+    beside = light(lambda floor: floor.thing((5, 5), (255, 255, 255)))  # at its corner
+    assert (np.minimum(thing, beside) < 0.5).all()
+
+
+def test_a_robot_that_drives_past_a_package_does_not_cover_it(build):
+    """In the main view, enlarged, every package that no robot comes for or leaves is there."""
+    dashboard = Dashboard(build(seed=2, dashboard={"main_view": [960, 840]}))
+    seen = 0
+    for _ in range(20):
+        ticked(dashboard, 1)
+        view = dashboard.layout.panels["warehouse"].of(dashboard.draw())
+        warehouse = dashboard.warehouse
+        visited = {cell for r in warehouse.fleet for cell in (r.goal, r.trip_from)}
+        for package in warehouse.stock:
+            x, y = package.cell
+            if package.state is State.CARRIED or package.cell in visited or y < 6 or y > 56:
+                continue  # with a robot, or behind the words
+            middle = view[y * 12 + 4 : y * 12 + 8, x * 12 + 4 : x * 12 + 8]
+            assert not (middle == theme.ROBOT).all(axis=2).any()
+            seen += 1
+    assert seen > 500
+
+
 def test_a_fleet_too_large_for_the_batteries_says_so(build):
     dashboard = Dashboard(build(robots={"count": 60}))
     ticked(dashboard, 25)
@@ -253,9 +298,9 @@ def test_a_fleet_too_large_for_the_batteries_says_so(build):
     robots = sorted(frame.take(dashboard.warehouse).robots, key=lambda r: r.battery)
     assert len(robots) > len(bars)
     for robot, row in zip(robots[:30], bars, strict=False):  # those below are behind the text
-        length = max(round(robot.battery / 100 * (place.width - 22)), 1)
+        length = round(robot.battery / 100 * (place.width - 22))
         colour = theme.battery_colour(robot.battery, 20.0)
-        assert tuple(row[length // 4]) in {colour, (60, 60, 180)}
+        assert tuple(row[max(length // 4, 1)]) in {colour, (60, 60, 180)}  # however short
 
 
 def test_the_charts_stay_readable_in_a_long_run(build):

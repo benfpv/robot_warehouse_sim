@@ -7,9 +7,10 @@ import pytest
 
 from warehouse_sim import log
 from warehouse_sim.dashboard import screen as screen_module
-from warehouse_sim.dashboard import window
+from warehouse_sim.dashboard import speed, window
 from warehouse_sim.dashboard.dashboard import Dashboard
 from warehouse_sim.dashboard.screen import Screen, ScreenError
+from warehouse_sim.settings import Settings
 
 
 class Computer:
@@ -19,6 +20,7 @@ class Computer:
         self.now, self.closes_after, self.shown = 0.0, closes_after, 0
         self.events = {}  # what happens, by the time it does; what that returns is a key
         self.looks = [0.0]  # the times it looked for a key
+        self.moments = []  # what each picture showed, in ticks since the start
         self._tick, self._tick_takes, self._draw_takes = dashboard.tick, tick_takes, draw_takes
         dashboard.tick, dashboard.draw = self.tick, self.draw
         self.dashboard = dashboard
@@ -27,7 +29,9 @@ class Computer:
         self.now += self._tick_takes
         self._tick()
 
-    def draw(self):
+    def draw(self, since_tick):
+        assert 0.0 <= since_tick <= 1.0
+        self.moments.append(self.dashboard.warehouse.clock.ticks + since_tick)
         self.now += self._draw_takes
 
     def timer(self):
@@ -66,8 +70,17 @@ def watch(quiet):
 def test_the_simulation_keeps_its_speed(watch, speed):
     computer = watch(settings={"simulation": {"speed": speed}})
     assert computer.run() == pytest.approx(400 * speed, abs=3)
-    assert computer.shown == pytest.approx(150, abs=3)
+    assert computer.shown == pytest.approx(300, abs=3)
     assert computer.dashboard.ticks_per_second == pytest.approx(40 * speed, rel=0.05)
+
+
+@pytest.mark.parametrize("redraws", [15, 30, 60])
+def test_every_picture_is_as_much_later_as_the_one_before(watch, redraws):
+    """A robot would move in jerks if some pictures were two ticks apart, and others one."""
+    computer = watch(settings={"dashboard": {"redraws": redraws}})
+    computer.run()
+    later = [b - a for a, b in pairwise(computer.moments[3:])]
+    assert later == pytest.approx([40 / redraws] * len(later), abs=0.01)
 
 
 def test_slow_drawing_does_not_slow_the_simulation(watch):
@@ -93,7 +106,7 @@ def test_the_redraw_limit_can_change_while_it_runs(watch):
     computer = watch()
     computer.events[5.0] = lambda: setattr(computer.dashboard.view, "redraws", 60)
     assert computer.run() == pytest.approx(400, abs=3)
-    assert computer.shown == pytest.approx(5 * 15 + 5 * 60, abs=6)
+    assert computer.shown == pytest.approx(5 * 30 + 5 * 60, abs=6)
 
 
 def test_the_mouse_and_keys_are_looked_at_often_even_when_it_is_too_slow(watch):
@@ -107,6 +120,24 @@ def test_escape_ends_it_at_once(watch):
     computer.events[3.0] = lambda: 27
     computer.run()
     assert computer.now == pytest.approx(3.0, abs=0.1)
+
+
+@pytest.mark.parametrize(
+    ("draw_takes", "pictures", "gap"),
+    [(0.0, 30, 1 / 30), (0.1, 5, 0.2)],  # at most half of the time goes to drawing
+)
+def test_the_speed_command_sees_how_much_gets_done(monkeypatch, draw_takes, pictures, gap):
+    now = [100.0]
+
+    def wait(seconds):
+        now[0] += seconds
+
+    monkeypatch.setattr(Dashboard, "draw", lambda *_: wait(draw_takes))
+    found = speed.measure(Settings(seed=1), 10.0, timer=lambda: now[0], sleep=wait)
+    assert (found.ticks_wanted, found.pictures_wanted) == (40, 30)
+    assert found.ticks == pytest.approx(40, rel=0.02)
+    assert found.pictures == pytest.approx(pictures, rel=0.05)
+    assert found.longest_gap == pytest.approx(gap, abs=0.03)
 
 
 # ── The screen and the log ──────────────────────────────────────────────

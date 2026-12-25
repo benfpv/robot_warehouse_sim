@@ -111,58 +111,67 @@ def test_a_zone_comes_back_when_the_road_over_it_goes():
     roads[5, :] = 2
     plazas[10:12, 10:12] = True
     floor.set_roads(roads, plazas)
-    assert floor.capacity(Zone.STORAGE) == 400 - 20 - 4
+    assert floor.size(Zone.STORAGE) == 400 - 20 - 4
     floor.paint([(3, 5)], Zone.EXPORT)  # painting under a road is remembered as well
     assert floor.area((3, 5)) is Zone.NONE
     floor.set_roads(np.zeros_like(roads), np.zeros_like(plazas))
     assert floor.area((3, 5)) is Zone.EXPORT
-    assert floor.capacity(Zone.STORAGE) == 399
+    assert floor.size(Zone.STORAGE) == 399
 
 
 def test_cells_outside_the_floor_cannot_be_painted():
     floor = Floor(20, 20)
     floor.paint([(-1, 3), (20, 3), (3, 20)], Zone.STORAGE)
-    assert floor.total_capacity == 0
+    assert floor.size(Zone.STORAGE) == 0
 
 
-def fill(warehouse, put, zone, seconds=80):
-    for cell in cells_of(warehouse.stock.free_cells(zone)):
-        put(warehouse, cell, seconds)
-
-
-def test_a_full_zone_grows_at_the_cost_of_an_empty_one(quiet, put, run):
+def test_a_full_zone_grows_at_the_cost_of_an_empty_one(quiet, fill):
     warehouse = quiet(methods={"arrivals": "steady", "roads": "none"})
-    before = {zone: warehouse.floor.capacity(zone) for zone in STORING_ZONES}
-    fill(warehouse, put, Zone.STORAGE)
+    before = {zone: warehouse.floor.size(zone) for zone in STORING_ZONES}
+    fill(warehouse, Zone.STORAGE)
     warehouse.run(10)
-    after = {zone: warehouse.floor.capacity(zone) for zone in STORING_ZONES}
+    after = {zone: warehouse.floor.size(zone) for zone in STORING_ZONES}
     assert after[Zone.STORAGE] > before[Zone.STORAGE]
     assert sum(after.values()) == sum(before.values())
     assert warehouse.zones.last_change
 
 
-def test_a_full_zone_grows_even_if_the_emptiest_one_is_not_beside_it(quiet, put):
+def test_a_full_zone_grows_even_if_the_emptiest_one_is_not_beside_it(quiet, put, fill):
     """Export is full, and only touches storage, which has a few packages; import has none."""
     warehouse = quiet(methods={"arrivals": "steady", "roads": "none"})
-    before = {zone: warehouse.floor.capacity(zone) for zone in STORING_ZONES}
-    fill(warehouse, put, Zone.EXPORT, seconds=800)
+    before = {zone: warehouse.floor.size(zone) for zone in STORING_ZONES}
+    fill(warehouse, Zone.EXPORT, seconds=800)
     for x in range(20, 40):
         put(warehouse, (x, 30), 800)
     warehouse.run(20)
-    after = {zone: warehouse.floor.capacity(zone) for zone in STORING_ZONES}
+    after = {zone: warehouse.floor.size(zone) for zone in STORING_ZONES}
     assert after[Zone.EXPORT] > before[Zone.EXPORT]
     assert after[Zone.STORAGE] < before[Zone.STORAGE]
     assert after[Zone.IMPORT] == before[Zone.IMPORT]
 
 
-def test_an_empty_zone_never_shrinks_below_its_smallest_size(quiet, put):
+def test_import_only_grows_while_packages_wait_outside(quiet, fill):
+    """It is full of packages that come as soon as there is room, and would never stop growing."""
+    warehouse = quiet(robots=1)
+    warehouse.use("zones", "rebalance")
+    fill(warehouse, Zone.IMPORT, seconds=800)
+    before = warehouse.floor.size(Zone.IMPORT)
+    warehouse.run(15)
+    assert warehouse.stock.fullness(Zone.IMPORT) > 0.9
+    assert warehouse.floor.size(Zone.IMPORT) == before
+    warehouse.receiving.waiting.extend(list(warehouse.stock)[:1] * 40)
+    warehouse.zones.update()  # looks at it twice a second, and this is such a moment
+    assert warehouse.floor.size(Zone.IMPORT) > before
+
+
+def test_an_empty_zone_never_shrinks_below_its_smallest_size(quiet, fill):
     smallest = 900
     warehouse = quiet(methods={"arrivals": "steady", "roads": "none"}, zones={"smallest": smallest})
-    fill(warehouse, put, Zone.STORAGE, seconds=800)
+    fill(warehouse, Zone.STORAGE, seconds=800)
     for _ in range(40 * 20):
         warehouse.tick()
-        assert min(map(warehouse.floor.capacity, (Zone.IMPORT, Zone.EXPORT))) >= smallest
-    sizes = {warehouse.floor.capacity(zone) for zone in (Zone.IMPORT, Zone.EXPORT)}
+        assert min(map(warehouse.floor.size, (Zone.IMPORT, Zone.EXPORT))) >= smallest
+    sizes = {warehouse.floor.size(zone) for zone in (Zone.IMPORT, Zone.EXPORT)}
     assert smallest in sizes
 
 
@@ -185,12 +194,11 @@ def test_roads_keep_to_their_share_of_each_zone(build, run):
 def test_zones_keep_their_size_in_a_long_run(build):
     warehouse = build(seed=2)
     warehouse.run(5 * 60)
-    early = warehouse.floor.total_capacity
-    lowest = early
+    sizes = [sum(map(warehouse.floor.size, STORING_ZONES))]
     for _ in range(15):
         warehouse.run(60)
-        lowest = min(lowest, warehouse.floor.total_capacity)
-    assert lowest > 0.9 * early
+        sizes.append(sum(map(warehouse.floor.size, STORING_ZONES)))
+    assert min(sizes) > 0.9 * sizes[0]
 
 
 def test_roads_are_built_where_robots_drive(build):

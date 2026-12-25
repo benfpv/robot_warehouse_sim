@@ -10,6 +10,8 @@ import numpy as np
 from warehouse_sim.dashboard import theme
 from warehouse_sim.dashboard.layout import Rect
 from warehouse_sim.dashboard.theme import Colour, Look
+from warehouse_sim.engine.floor import Cell, Spot
+from warehouse_sim.engine.paths import REACH
 
 _FONT = cv2.FONT_HERSHEY_SIMPLEX
 TEXT = 0.26  # sizes of the font
@@ -17,6 +19,11 @@ SMALL = 0.22
 LARGE = 0.30
 
 _CUT = ".."
+
+_FRACTION_BITS = 4  # how OpenCV is told of places between pixels
+_PARTS = 1 << _FRACTION_BITS  # of a pixel
+_SOFT = 0.5  # pixels that OpenCV adds around a disc with a soft edge
+_EDGE = 0.5  # pixels around a robot
 
 # ── Text ────────────────────────────────────────────────────────────────
 
@@ -148,14 +155,31 @@ class FloorPicture:
         across, down = self._cells
         self._picture[_pixels(cell[1], down, height), _pixels(cell[0], across, width)] = colour
 
-    def middle(self, cell: tuple[int, int]) -> tuple[int, int]:
-        """The middle of *cell* in the picture."""
+    def middle(self, cell: tuple[float, float]) -> tuple[int, int]:
+        """The middle of *cell* in the picture.  It can also be a spot between cells."""
         return int((cell[0] + 0.5) * self._across), int((cell[1] + 0.5) * self._down)
 
-    def robot(self, cell: tuple[int, int]) -> None:
-        middle, radius = self.middle(cell), max(int(self.cell_size * 0.55), 1)
-        cv2.circle(self._picture, middle, radius + 1, (0, 0, 0), -1)
-        cv2.circle(self._picture, middle, radius, theme.ROBOT, -1)
+    def robot(self, spot: Spot) -> None:
+        """A robot at *spot*, as large as it is, with a thin dark edge."""
+        radius = max(REACH * self.cell_size, 1.0)
+        self._round(spot, radius + _EDGE, (0, 0, 0))
+        self._round(spot, radius, theme.ROBOT)
+
+    def thing(self, cell: Cell, colour: Colour) -> None:
+        """What stands on *cell*, as large as it is to a robot: one that drives past without
+        touching it is drawn beside it.  Where that is less than a pixel, it gets the cell."""
+        radius = REACH * self.cell_size
+        if radius < 1.0:
+            self.dot(cell, colour)
+        else:
+            self._round(cell, radius, colour)
+
+    def _round(self, spot: Spot, radius: float, colour: Colour) -> None:
+        """A disc, placed to a fraction of a pixel, or what moves would do so in jerks."""
+        x = round(((spot[0] + 0.5) * self._across - 0.5) * _PARTS)
+        y = round(((spot[1] + 0.5) * self._down - 0.5) * _PARTS)
+        size = round((radius - _SOFT) * _PARTS)
+        cv2.circle(self._picture, (x, y), size, colour, -1, cv2.LINE_AA, _FRACTION_BITS)
 
 
 def _pixels(cell: int, cells: int, length: int) -> slice:

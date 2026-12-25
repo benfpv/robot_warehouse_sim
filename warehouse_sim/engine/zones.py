@@ -4,6 +4,7 @@ import logging
 
 import numpy as np
 
+from warehouse_sim.engine.arrivals import Receiving
 from warehouse_sim.engine.clock import Clock
 from warehouse_sim.engine.floor import STORING_ZONES, Cell, Floor, Zone, beside
 from warehouse_sim.engine.packages import Stock
@@ -22,10 +23,19 @@ _MOST_CELLS = 20  # in one go
 class Rebalancer:
     """Moves cells on a shared border from an emptier zone to a fuller one."""
 
-    def __init__(self, settings: Zones, active: bool, floor: Floor, stock: Stock, clock: Clock):
+    def __init__(
+        self,
+        settings: Zones,
+        active: bool,
+        floor: Floor,
+        stock: Stock,
+        receiving: Receiving,
+        clock: Clock,
+    ):
         self._settings = settings
         self.active = active
         self._floor, self._stock, self._clock = floor, stock, clock
+        self._receiving = receiving
         self._fullness = dict.fromkeys(STORING_ZONES, 0.0)
         self._rests_until = dict.fromkeys(STORING_ZONES, 0.0)
         self.last_change = ""  # in words, for the dashboard
@@ -40,12 +50,12 @@ class Rebalancer:
         due = self._clock.now >= _START_AFTER and self._clock.every(self._settings.check_every)
         if not self.active or not due:
             return
-        full = max(STORING_ZONES, key=self._fullness.__getitem__)
-        over = self._fullness[full] - self._settings.full_above
-        if over <= 0:
+        full = max(filter(self._needs_room, STORING_ZONES), key=self._fullness.get, default=None)
+        if full is None:
             return
+        over = self._fullness[full] - self._settings.full_above
         for giver in self._givers():
-            spare = self._floor.capacity(giver) - self._settings.smallest
+            spare = self._floor.size(giver) - self._settings.smallest
             cells = self._border(giver, full)[: min(max(int(over * 100), 1), _MOST_CELLS, spare)]
             if cells:
                 self._floor.paint(cells, full)
@@ -54,6 +64,13 @@ class Rebalancer:
                 _log.info("zones: %s", self.last_change)
                 return
 
+    def _needs_room(self, zone: Zone) -> bool:
+        """True if *zone* is too full.  Where packages come in, that is so only while some wait
+        outside: when they come as soon as there is room, it is always full, however large."""
+        if zone is self._receiving.zone and not self._receiving.waiting:
+            return False
+        return self._fullness[zone] > self._settings.full_above
+
     def _givers(self) -> list[Zone]:
         """The zones that can give up cells, the emptiest first."""
         able = [
@@ -61,7 +78,7 @@ class Rebalancer:
             for zone in STORING_ZONES
             if self._fullness[zone] < self._settings.empty_below
             and self._clock.now >= self._rests_until[zone]
-            and self._floor.capacity(zone) > self._settings.smallest
+            and self._floor.size(zone) > self._settings.smallest
         ]
         return sorted(able, key=self._fullness.__getitem__)
 

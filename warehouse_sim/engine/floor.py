@@ -8,9 +8,11 @@ under a road is an ordinary part of its zone again as soon as the road is gone.
 from collections.abc import Iterable
 from enum import IntEnum
 
+import cv2
 import numpy as np
 
 Cell = tuple[int, int]  # (x, y), from the top left
+Spot = tuple[float, float]  # the same, but anywhere; whole numbers are the middle of a cell
 Mask = np.ndarray  # one True or False per cell, indexed [y, x]
 
 
@@ -34,8 +36,8 @@ class Surface(IntEnum):
     ARTERIAL = 4
 
 
-# Share of its top speed a robot can drive at, in the order of the surfaces above
-SURFACE_SPEED = (0.35, 0.70, 0.85, 1.0, 1.0)
+# The ways from a cell to the eight around it, one after the other
+WAYS = ((1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1))
 
 
 class Floor:
@@ -48,28 +50,29 @@ class Floor:
         self.areas = self.zones.copy()  # what each cell can be used for now
         self.surfaces = np.full_like(self.zones, Surface.OPEN)
         self.version = 0  # goes up with every change, so others know when to look again
-        self._capacity = dict.fromkeys(STORING_ZONES, 0)
+        self._sizes = dict.fromkeys(STORING_ZONES, 0)
 
     def __contains__(self, cell: Cell) -> bool:
         return 0 <= cell[0] < self.width and 0 <= cell[1] < self.height
 
     # ── Asking ──────────────────────────────────────────────────────────
 
+    @property
+    def fixtures(self) -> Mask:
+        """Cells with something built on them, so that nothing else can be put there: chargers."""
+        return self.chargers
+
     def area(self, cell: Cell) -> Zone:
-        """The zone a package at *cell* is in.  Under a road or a charger that is none."""
+        """The zone a package at *cell* is in.  Under a road or a fixture that is none."""
         return Zone(self.areas[cell[1], cell[0]])
 
-    def capacity(self, zone: Zone) -> int:
-        """How many packages *zone* has room for: one for each cell that can be used."""
-        return self._capacity[zone]
-
-    @property
-    def total_capacity(self) -> int:
-        return sum(self._capacity.values())
+    def size(self, zone: Zone) -> int:
+        """How many cells *zone* has, without those under a road or a fixture."""
+        return self._sizes[zone]
 
     def open_floor(self) -> Mask:
-        """Neutral cells with no road, plaza or charger on them."""
-        return (self.areas == Zone.NONE) & (self.roads == 0) & ~self.plazas & ~self.chargers
+        """Neutral cells with no road, plaza or fixture on them."""
+        return (self.areas == Zone.NONE) & (self.roads == 0) & ~self.plazas & ~self.fixtures
 
     # ── Changing ────────────────────────────────────────────────────────
 
@@ -96,11 +99,11 @@ class Floor:
         self._changed()
 
     def _changed(self) -> None:
-        covered = (self.roads > 0) | self.plazas | self.chargers
+        covered = (self.roads > 0) | self.plazas | self.fixtures
         self.areas = np.where(covered, Zone.NONE, self.zones).astype(np.uint8)
         off_road = np.where(self.areas == Zone.NONE, Surface.OPEN, Surface.ZONE)
         self.surfaces = np.where(self.roads > 0, self.roads + 1, off_road).astype(np.uint8)
-        self._capacity = {z: int(np.count_nonzero(self.areas == z)) for z in STORING_ZONES}
+        self._sizes = {z: int(np.count_nonzero(self.areas == z)) for z in STORING_ZONES}
         self.version += 1
 
 
@@ -155,3 +158,10 @@ def line(start: Cell, end: Cell) -> list[Cell]:
 def steps(a: Cell, b: Cell) -> int:
     """How many moves it takes from *a* to *b* on an empty floor, diagonal moves included."""
     return max(abs(a[0] - b[0]), abs(a[1] - b[1]))
+
+
+def steps_to(mask: Mask) -> np.ndarray:
+    """The same from every cell to the True one nearest to it, or 0 if there is none."""
+    if not mask.any():
+        return np.zeros(mask.shape, dtype=int)
+    return cv2.distanceTransform((~mask).astype(np.uint8), cv2.DIST_C, 3).astype(int)

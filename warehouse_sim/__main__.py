@@ -1,4 +1,4 @@
-"""The command line: the dashboard, a run without a window, or a comparison of methods."""
+"""The command line: the dashboard, a run without a window, comparisons, and measurements."""
 
 import argparse
 import math
@@ -6,8 +6,8 @@ import sys
 import time
 from pathlib import Path
 
-from warehouse_sim import compare
-from warehouse_sim.dashboard import window
+from warehouse_sim import compare, floors, measure
+from warehouse_sim.dashboard import speed, window
 from warehouse_sim.dashboard.screen import ScreenError
 from warehouse_sim.engine.catalogue import CatalogueError
 from warehouse_sim.engine.warehouse import Warehouse
@@ -46,17 +46,36 @@ def _arguments() -> argparse.ArgumentParser:
     run.add_argument("--minutes", type=float, default=10.0, help="simulated minutes (10)")
 
     versus = commands.add_parser(
-        "compare", parents=[options], help="compare methods on the same packages"
+        "compare", parents=[options], help="compare methods or settings over the same seeds"
     )
     versus.add_argument(
-        "jobs",
+        "choices",
         nargs="+",
-        metavar="JOB[=METHOD,...]",
-        help="what to compare: a job for all its methods, or a job and some of them",
+        metavar="NAME[=VALUE,...]",
+        help="what to compare: a job for all its methods, a job and some of them, "
+        "or a setting and some values",
     )
     versus.add_argument("--minutes", type=float, default=10.0, help="simulated minutes (10)")
     versus.add_argument("--seeds", type=int, default=5, help="how many seeds each gets (5)")
-    versus.add_argument("--workers", type=int, help="runs at the same time (half the processors)")
+    versus.add_argument(
+        "--floors",
+        metavar="NAME,...",
+        help=f"compare on these floors, or on all: {', '.join(floors.FLOORS)}; each has its own "
+        "number of robots and chargers (the floor of the settings)",
+    )
+
+    table = commands.add_parser(
+        "measure", parents=[options], help="measure everything in the README's table again"
+    )
+    for command in (versus, table):
+        command.add_argument(
+            "--workers", type=int, help="runs at the same time (half the processors)"
+        )
+
+    pace = commands.add_parser(
+        "speed", parents=[options], help="see how well this computer keeps up with the window"
+    )
+    pace.add_argument("--seconds", type=float, default=15.0, help="real seconds (15)")
     return parser
 
 
@@ -72,29 +91,65 @@ def _settings(arguments: argparse.Namespace) -> Settings:
     return load(arguments.settings).with_values(values)  # together, as one may need another
 
 
-def _run(settings: Settings, minutes: float) -> None:
+def _check(arguments: argparse.Namespace) -> None:
+    """Every number that a command can be given, wherever it is used."""
+    for name in ("minutes", "seconds"):
+        if not 0 < getattr(arguments, name, 1.0) < math.inf:
+            raise SettingsError(f"--{name} must be a number above 0")
+    for name in ("seeds", "workers"):
+        number = getattr(arguments, name, None)
+        if number is not None and number < 1:
+            raise SettingsError(f"--{name} must be at least 1")
+
+
+def _run(settings: Settings, arguments: argparse.Namespace) -> None:
     started = time.perf_counter()
     warehouse = Warehouse(settings)
-    warehouse.run(minutes * 60)
+    warehouse.run(arguments.minutes * 60)
     took = time.perf_counter() - started
-    print(f"seed {warehouse.seed}, {minutes:g} simulated minutes in {took:.1f} s\n")
+    print(f"seed {warehouse.seed}, {arguments.minutes:g} simulated minutes in {took:.1f} s\n")
     print(compare.describe(warehouse.score()))
 
 
 def _compare(settings: Settings, arguments: argparse.Namespace) -> None:
-    if arguments.seeds < 1:
-        raise SettingsError("--seeds must be at least 1")
-    if arguments.workers is not None and arguments.workers < 1:
-        raise SettingsError("--workers must be at least 1")
-    variants = compare.compare(
-        settings, arguments.jobs, arguments.seeds, arguments.minutes, arguments.workers
-    )
+    places = {"": settings}
+    if arguments.floors is not None:
+        names = list(floors.FLOORS) if arguments.floors == "all" else arguments.floors.split(",")
+        places = {name: floors.on(settings, name) for name in names}
+    picks = compare.combinations(settings, arguments.choices)
+    comparisons = [
+        compare.Comparison(place, picks, arguments.seeds, arguments.minutes)
+        for place in places.values()
+    ]
+    results = compare.play(comparisons, arguments.workers)
+    varied = picks[0]
     print(
-        f"{arguments.seeds} seeds, {arguments.minutes:g} simulated minutes each, "
-        f"{settings.arrivals.per_minute:g} packages a minute\n"
+        f"seeds: {arguments.seeds}, with {arguments.minutes:g} simulated minutes each; "
+        f"packages arrive {compare.arriving(settings, varied)}"
     )
-    for line in compare.table(variants):
-        print(line)
+    for (name, place), variants in zip(places.items(), results, strict=True):
+        print(f"\n{name + ': ' if name else ''}{floors.describe(place, varied)}\n")
+        for line in compare.lined_up(variants):
+            print(line, flush=True)
+
+
+def _measure(settings: Settings, arguments: argparse.Namespace) -> None:
+    for line in measure.table(settings, arguments.workers):
+        print(line, flush=True)
+
+
+def _speed(settings: Settings, arguments: argparse.Namespace) -> None:
+    print(f"{floors.describe(settings)}, for {arguments.seconds:g} s\n", flush=True)
+    print(speed.measure(settings, arguments.seconds))
+
+
+_COMMANDS = {
+    None: lambda settings, _: window.show(settings),
+    "run": _run,
+    "compare": _compare,
+    "measure": _measure,
+    "speed": _speed,
+}
 
 
 def main() -> int:
@@ -104,15 +159,8 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8")  # so that ± also works in a pipe
     try:
         settings = _settings(arguments)
-        if arguments.command is None:
-            window.show(settings)
-            return 0
-        if not 0 < arguments.minutes < math.inf:
-            raise SettingsError("--minutes must be a number above 0")
-        if arguments.command == "run":
-            _run(settings, arguments.minutes)
-        else:
-            _compare(settings, arguments)
+        _check(arguments)
+        _COMMANDS[arguments.command](settings, arguments)
     except (SettingsError, CatalogueError, ScreenError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2

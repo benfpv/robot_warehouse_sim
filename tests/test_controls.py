@@ -12,6 +12,7 @@ from consistency import problems
 from warehouse_sim.dashboard import theme
 from warehouse_sim.dashboard.dashboard import Dashboard
 from warehouse_sim.engine.floor import Zone, cells_of
+from warehouse_sim.floors import FLOORS
 
 LEFT, RIGHT = cv2.EVENT_FLAG_LBUTTON, cv2.EVENT_FLAG_RBUTTON
 PRESS = {LEFT: cv2.EVENT_LBUTTONDOWN, RIGHT: cv2.EVENT_RBUTTONDOWN}
@@ -288,11 +289,17 @@ def test_l_loads_the_maps_again_unless_one_is_broken(quiet, tmp_path, caplog):
 # ── Everything at once ──────────────────────────────────────────────────
 
 
-@pytest.mark.parametrize("seed", range(6))
-def test_nothing_a_person_does_breaks_it(build, seed):
+@pytest.mark.parametrize(
+    ("where", "seed"),
+    [
+        *(("supplied", seed) for seed in range(6)),
+        *(pytest.param("small", seed, marks=pytest.mark.slow) for seed in range(6, 9)),
+    ],
+)
+def test_nothing_a_person_does_breaks_it(build, where, seed):
     """Random clicks, drags and keys, with everything checked after every tick."""
     draw = random.Random(seed)
-    dashboard = Dashboard(build(seed=seed, robots={"count": 20}, roads={"first_interval": 1.0}))
+    dashboard = Dashboard(build(seed=seed, roads={"first_interval": 1.0}, **FLOORS[where]))
     person, floor = Person(dashboard), dashboard.warehouse.floor
 
     def cell():

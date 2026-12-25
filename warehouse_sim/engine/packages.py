@@ -13,9 +13,11 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from warehouse_sim.engine.access import in_short_rows, still_free
 from warehouse_sim.engine.catalogue import Address, Item
 from warehouse_sim.engine.clock import Clock
-from warehouse_sim.engine.floor import Cell, Floor, Mask, Zone
+from warehouse_sim.engine.floor import STORING_ZONES, Cell, Floor, Mask, Zone
+from warehouse_sim.settings import Packages
 
 if TYPE_CHECKING:
     from warehouse_sim.engine.robots import Robot
@@ -42,8 +44,9 @@ class Package:
     target: Cell | None = None  # the cell promised to it
     target_zone: Zone = Zone.NONE
     robot: Robot | None = None  # the robot that is coming for it, or has it
+    robot_since: float = 0.0  # when that robot was sent
+    robot_time: float = 0.0  # seconds that robots before have spent on it
     settles_at: float = 0.0  # left alone until then
-    planned_at: float = 0.0
     ready_at: float | None = None  # since when it waits where it can be collected
     on_time: bool | None = None  # known once its deadline has come
 
@@ -61,14 +64,15 @@ class Package:
 
 
 class Stock:
-    def __init__(self, floor: Floor, clock: Clock, settle_time: float):
-        self._floor = floor
-        self._clock = clock
-        self._settle_time = settle_time
+    def __init__(self, settings: Packages, floor: Floor, clock: Clock):
+        self._settings, self._floor, self._clock = settings, floor, clock
         self._packages: dict[int, Package] = {}
         self._standing: dict[Cell, Package] = {}
         self._promised: dict[Cell, Package] = {}
-        self._taken = np.zeros((floor.height, floor.width), dtype=bool)
+        self._stands = np.zeros((floor.height, floor.width), dtype=bool)  # those standing
+        self._taken = self._stands.copy()  # and those promised as well
+        self._room: Mask | None = None  # None when it has to be worked out again
+        self._room_for = -1  # the version of the floor it is for
 
     # ── Asking ──────────────────────────────────────────────────────────
 
@@ -94,28 +98,50 @@ class Stock:
         there it only waits to be collected, and moving it would make it late."""
         x, y = package.cell
         exported = package.state is not State.CARRIED and self._floor.zones[y, x] == Zone.EXPORT
-        if exported and not self._floor.chargers[y, x]:
+        if exported and not self._floor.fixtures[y, x]:
             return Zone.EXPORT
         return self._floor.area(package.cell)
 
     def can_be_collected(self, package: Package) -> bool:
         """True where packages leave: in export, or anywhere if there is no export zone."""
-        return self.zone_of(package) is Zone.EXPORT or self._floor.capacity(Zone.EXPORT) == 0
+        return self.zone_of(package) is Zone.EXPORT or self._floor.size(Zone.EXPORT) == 0
 
     def fullness(self, zone: Zone) -> float:
-        """Share of the cells of *zone* that have a package on them or promised to one."""
-        capacity = self._floor.capacity(zone)
-        if capacity == 0:
-            return 0.0
-        return 1.0 - int(np.count_nonzero(self.free_cells(zone))) / capacity
+        """Share of what *zone* can hold that is there or on its way."""
+        taken = np.count_nonzero((self._floor.areas == zone) & self._taken)
+        return taken / max(self.most_in(zone), 1)
+
+    @property
+    def most(self) -> int:
+        """How many packages all zones together can hold, as things are now."""
+        return sum(map(self.most_in, STORING_ZONES))
+
+    def most_in(self, zone: Zone) -> int:
+        """How many packages *zone* can hold, as things are now: those there and on their way, and
+        one for each cell where another can go.  The fuller it gets, the more cells have to stay
+        free as ways between them."""
+        return int(np.count_nonzero((self._floor.areas == zone) & (self._taken | self.room())))
 
     def free_cells(self, zone: Zone) -> Mask:
-        """Cells of *zone* with no package on them and none on its way."""
-        return (self._floor.areas == zone) & ~self._taken
+        """Cells of *zone* where a package can be put."""
+        return (self._floor.areas == zone) & self.room()
+
+    def room(self) -> Mask:
+        """Cells anywhere where a package can be put: nothing is there or on its way there, and it
+        walls nothing in, nor makes a row that robots have to go a long way around."""
+        if self._room is None or self._room_for != self._floor.version:
+            taken = self._taken | self._floor.fixtures
+            self._room = still_free(taken) & in_short_rows(taken, self._settings.longest_row)
+            self._room_for = self._floor.version
+        return self._room
 
     def untaken(self) -> Mask:
         """Cells anywhere with no package on them and none on its way."""
         return ~self._taken
+
+    def standing(self) -> Mask:
+        """Cells with a package on them."""
+        return self._stands
 
     # ── Changing ────────────────────────────────────────────────────────
 
@@ -135,7 +161,6 @@ class Stock:
         """Promise *cell* in *zone* to a waiting package."""
         self._expect(package, State.WAITING)
         package.state = State.PLANNED
-        package.planned_at = self._clock.now
         self._promise(package, zone, cell)
 
     def cancel(self, package: Package) -> None:
@@ -157,13 +182,13 @@ class Stock:
             raise ValueError(f"robot {robot.number} already has package {robot.package.number}")
         package.state = State.ASSIGNED
         package.robot, robot.package = robot, package
+        package.robot_since = self._clock.now
 
     def release(self, package: Package) -> None:
         """The robot that was coming for *package* no longer is."""
         self._expect(package, State.ASSIGNED)
         self._part(package)
         package.state = State.PLANNED
-        package.planned_at = self._clock.now
 
     def pick_up(self, package: Package) -> None:
         self._expect(package, State.ASSIGNED)
@@ -186,8 +211,8 @@ class Stock:
         if package.state not in states:
             raise ValueError(f"package {package.number} is {package.state.value}")
 
-    @staticmethod
-    def _part(package: Package) -> None:
+    def _part(self, package: Package) -> None:
+        package.robot_time += self._clock.now - package.robot_since
         package.robot.package = None
         package.robot = None
 
@@ -196,7 +221,7 @@ class Stock:
             raise ValueError(f"there already is a package at {cell}")
         self._standing[cell] = package
         package.standing_on = cell
-        package.settles_at = self._clock.now + self._settle_time
+        package.settles_at = self._clock.now + self._settings.settle_time
         self._note(cell)
 
     def _promise(self, package: Package, zone: Zone, cell: Cell) -> None:
@@ -213,4 +238,7 @@ class Stock:
         self._note(cell)
 
     def _note(self, cell: Cell) -> None:
-        self._taken[cell[1], cell[0]] = cell in self._standing or cell in self._promised
+        x, y = cell
+        self._stands[y, x] = cell in self._standing
+        self._taken[y, x] = cell in self._standing or cell in self._promised
+        self._room = None

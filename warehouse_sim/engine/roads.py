@@ -133,7 +133,7 @@ class RoadNetwork:
             grid = CostGrid(costs)
             for number, (a, b) in enumerate(links, start=1):
                 (start, heat_a), (end, heat_b) = spots[a], spots[b]
-                route = [start, *grid.find(start, end, _TURN_COST, _TURN_COST)]
+                route = [start, *grid.find(start, end, _TURN_COST)]
                 cells = _straightened(route)
                 if len(cells) >= _SHORTEST_ROUTE:
                     for x, y in cells:
@@ -166,7 +166,7 @@ class RoadNetwork:
     def _costs(self, heat: np.ndarray) -> np.ndarray:
         costs = 1.0 / (1.0 + _TRAFFIC_PULL * cv2.GaussianBlur(heat, (0, 0), _COST_BLUR))
         costs[self._floor.zones != Zone.NONE] *= _ZONE_COST
-        costs[self._floor.chargers] = math.inf
+        costs[self._floor.fixtures] = math.inf
         return costs
 
     def _tiers(self, spots: list[Cell]) -> np.ndarray:
@@ -183,14 +183,14 @@ class RoadNetwork:
         _prune(tiers)
         for x, y in spots:
             tiers[y, x] = 3
-        tiers[self._floor.chargers | _edge(tiers.shape)] = 0
+        tiers[self._floor.fixtures | _edge(tiers.shape)] = 0
         return tiers
 
     # ── Plazas ──────────────────────────────────────────────────────────
 
     def _plazas(self) -> Mask:
         plazas = self._busy_patches() | self._around_chargers()
-        plazas[self._floor.chargers | _edge(plazas.shape)] = False
+        plazas[self._floor.fixtures | _edge(plazas.shape)] = False
         return plazas
 
     def _busy_patches(self) -> Mask:

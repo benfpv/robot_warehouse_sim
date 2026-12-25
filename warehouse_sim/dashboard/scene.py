@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 from warehouse_sim.dashboard.frame import Frame
 from warehouse_sim.dashboard.history import History
-from warehouse_sim.engine.floor import Zone
+from warehouse_sim.engine.floor import Spot, Zone
 
 
 @dataclass
@@ -22,6 +22,7 @@ class View:
 @dataclass(frozen=True)
 class Scene:
     frame: Frame
+    spots: dict[int, Spot]  # where to draw each robot, by its number
     history: History
     view: View
     ticks_per_second: float  # how fast the simulation really runs

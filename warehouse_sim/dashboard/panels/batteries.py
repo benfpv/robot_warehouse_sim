@@ -30,7 +30,7 @@ def draw(picture: np.ndarray, scene: Scene) -> None:
     robots = sorted(frame.robots, key=lambda r: (r.battery, r.number))
     shown = robots[: bars.height]  # a row of pixels each, at least
     for robot, row in zip(shown, bars.split_down(max(len(shown), 1)), strict=False):
-        length = max(round(robot.battery / 100.0 * bars.width), 1)
+        length = max(round(robot.battery / 100.0 * bars.width), 2)  # the frame covers the first
         colour = theme.battery_colour(robot.battery, frame.slow_level)
         fill(picture, Rect(0, row.y, length, row.height), colour)
         mark = Rect(width - 18, row.y, 7, max(row.height - 1, 1))

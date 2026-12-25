@@ -125,6 +125,7 @@ ACTIVITY_SHORT: dict[Activity, str] = {
     Activity.TO_PACKAGE: ">>PICK",
     Activity.TO_CHARGER: ">>CHRG",
     Activity.CHARGING: "CHARGING",
+    Activity.UNDOCKING: "UNDOCK",
     Activity.LEAVING: "LEAVING",
     Activity.PARKING: ">>PARK",
     Activity.IDLE: "IDLE",

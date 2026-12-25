@@ -22,16 +22,16 @@ def draw(picture: np.ndarray, scene: Scene) -> None:
     place = Rect(4, 29, width - 8, 10)
     bar(picture, place, inside / max(frame.limit, 1), theme.BAD if over else (80, 160, 80), text)
 
-    late, idle, outside = figures["late now"], figures["idle"], number(figures["outside"])
+    late, spare, outside = figures["late now"], figures["spare"], number(figures["outside"])
     if frame.turned_away:
         outside += f" ({number(frame.turned_away)} refused)"
     lines = [
         ("aim", f"{frame.per_robot:g} pkg/bot", theme.PLAIN),
         ("pkg/bot", f"{inside / robots:.1f}", theme.BRIGHT),
         ("outside", outside, theme.BAD if frame.turned_away else theme.PLAIN),
-        ("idle", f"{idle:.0f}/{robots:.0f} ({idle / robots:.0%})", _shown(idle, theme.FAIR)),
+        ("spare", f"{spare:.0f}/{robots:.0f} ({spare / robots:.0%})", _shown(spare, theme.FAIR)),
         ("late now", f"{number(late)} ({figures['late now share']:.0%})", _shown(late, theme.BAD)),
-        ("out/min", f"{figures['per minute']:.0f}", theme.OUTPUT),
+        ("out/min", f"{figures['last minute']:.0f}", theme.OUTPUT),
         ("deliv", f"{figures['delivery time']:.1f}s", theme.DELIVERY_TIME),
         ("mode", frame.chosen["flow"], theme.method_style("flow", frame.chosen["flow"]).look.text),
     ]

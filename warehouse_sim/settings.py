@@ -30,7 +30,9 @@ class RobotType:
 
     max_speed: float = 20.0  # cells per second
     min_speed: float = 4.0  # slowest it moves, for the last cell before a stop
-    acceleration: float = 80.0  # cells per second, per second; slowing down as well
+    acceleration: float = 80.0  # cells per second, gained each second
+    braking: float = 80.0  # cells per second, lost each second
+    cornering: float = 80.0  # the same, but to the side: it limits the speed in a curve
     loaded_speed: float = 0.92  # share of its speed that is left when carrying
     start_battery: tuple[float, float] = (80.0, 100.0)  # drawn between these for each robot
     charge_rate: tuple[float, float] = (40.0, 60.0)  # % gained per second at a charger
@@ -72,8 +74,8 @@ class ChargingPolicy:
 class FlowPolicy:
     """How many packages are let in."""
 
-    per_robot: float  # packages in the building, per robot
-    memory: float  # packages over which delivery times and the late share are averaged
+    per_robot: float  # packages in the building, per robot, if so many can be handled
+    memory: float  # packages over which delivery times, lateness and work are averaged
 
 
 # ── The sections of the settings file ───────────────────────────────────
@@ -83,12 +85,14 @@ class FlowPolicy:
 class Methods:
     """Which way of doing each job is used.
 
-    Where a comparison showed a clear difference, the default is the one that did best.
+    Where a comparison showed a clear difference in packages on time a minute, the default is the
+    one that did best.  The README gives the exceptions, with the reasons, under Methods.
     """
 
     arrivals: str = "on_demand"
-    assigning: str = "nearest"
+    assigning: str = "weighed"
     charging: str = "balanced"
+    driving: str = "curves"
     flow: str = "throughput"
     placing: str = "nearest"
     roads: str = "grow"
@@ -124,13 +128,14 @@ class Packages:
     mix: dict[str, float] = field(default_factory=lambda: {"standard": 1.0})
     settle_time: float = 2.0
     urgent_time: float = 30.0
+    longest_row: int = 3
 
 
 @dataclass(frozen=True)
 class Planning:
     moves_per_robot: float = 3.0
     least_moves: int = 6
-    replan_after: float = 5.0
+    detour_per_second: float = 2.0
 
 
 @dataclass(frozen=True)
@@ -168,7 +173,7 @@ class Zones:
 @dataclass(frozen=True)
 class Dashboard:
     main_view: tuple[int, int] = (320, 280)
-    redraws: int = 15
+    redraws: int = 30
 
 
 @dataclass(frozen=True)
@@ -344,9 +349,10 @@ def checked(settings: Settings) -> Settings:
     need(s.arrivals.most_waiting >= 1, "arrivals.most_waiting must be at least 1")
     need(s.packages.settle_time >= 0, "packages.settle_time cannot be below 0")
     need(s.packages.urgent_time >= 0, "packages.urgent_time cannot be below 0")
+    need(s.packages.longest_row >= 1, "packages.longest_row must be at least 1")
     need(s.planning.moves_per_robot >= 0, "planning.moves_per_robot cannot be below 0")
     need(s.planning.least_moves >= 1, "planning.least_moves must be at least 1")
-    need(s.planning.replan_after >= 0, "planning.replan_after cannot be below 0")
+    need(s.planning.detour_per_second >= 0, "planning.detour_per_second cannot be below 0")
     need(1 <= s.robots.count <= s.robots.most, "robots.count must be from 1 to robots.most")
     need(s.chargers.count >= 1, "chargers.count must be at least 1")
     need(0 < s.chargers.full_level <= 100, "chargers.full_level must be above 0, up to 100")
@@ -395,6 +401,8 @@ def checked(settings: Settings) -> Settings:
             f"{where}: max_speed cannot be more than one cell a tick ({s.simulation.tick_rate})",
         )
         need(robot.acceleration > 0, f"{where}: acceleration must be above 0")
+        need(robot.braking > 0, f"{where}: braking must be above 0")
+        need(robot.cornering > 0, f"{where}: cornering must be above 0")
         need(0 < robot.loaded_speed <= 1, f"{where}: loaded_speed must be above 0, up to 1")
         for pair in ("start_battery", "charge_rate", "drain_rate"):
             low, high = getattr(robot, pair)

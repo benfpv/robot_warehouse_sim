@@ -82,10 +82,12 @@ class Planner:
         self._stock.cancel(package)
 
     def _put_down_nearby(self, package: Package) -> None:
-        """Have a carried package put on the nearest free cell, if that is closer."""
-        free = self._stock.untaken() & ~self._floor.chargers
+        """Have a carried package put on the nearest free cell, if that is closer.  When there is
+        no other, it stays with the one it has, whatever that is part of now."""
+        free, (x, y) = self._stock.room().copy(), package.target
+        free[y, x] = True
         cell = nearest(free, package.cell)
-        if cell is not None and self._is_closer(package, cell):
+        if self._is_closer(package, cell):
             self._stock.retarget(package, self._floor.area(cell), cell)
 
     def _is_closer(self, package: Package, cell: Cell) -> bool:
@@ -104,16 +106,12 @@ class Planner:
                 self._put_down_nearby(robot.package)
 
     def _reconsider(self) -> None:
-        """Take back plans no robot has come for, and storage plans that have become urgent."""
-        room_in_export = bool(self._stock.free_cells(Zone.EXPORT).any())
+        """Take back plans for storage that have become urgent, if there is room in export."""
+        if not self._stock.free_cells(Zone.EXPORT).any():
+            return
         for package in self._stock:
-            if package.state is not State.PLANNED:
-                continue
-            waited = self._clock.now - package.planned_at
-            to_storage = package.target_zone is Zone.STORAGE
-            if waited > self._settings.replan_after or (
-                to_storage and room_in_export and self.urgent(package)
-            ):
+            to_storage = package.state is State.PLANNED and package.target_zone is Zone.STORAGE
+            if to_storage and self.urgent(package):
                 self._stock.cancel(package)
 
     # ── New plans ───────────────────────────────────────────────────────

@@ -5,14 +5,12 @@ that is in several panels means the same in each.
 """
 
 from dataclasses import dataclass
-from itertools import pairwise
 from statistics import fmean
 
 import numpy as np
 
 from warehouse_sim.dashboard.words import plain
-from warehouse_sim.engine.floor import STORING_ZONES, SURFACE_SPEED, Cell, Floor, Zone
-from warehouse_sim.engine.motion import turn_share
+from warehouse_sim.engine.floor import STORING_ZONES, Cell, Spot, Zone
 from warehouse_sim.engine.packages import Package, State
 from warehouse_sim.engine.robots import Activity, Group, Robot
 from warehouse_sim.engine.warehouse import Warehouse
@@ -32,8 +30,8 @@ class RobotView:
     package: int | None  # the one it carries or fetches
     carrying: bool
     age: float  # seconds since it came in
-    way: tuple[Cell, ...]  # where it is, and the cells of its route
-    speeds: tuple[float, ...]  # share of its top speed for each step of that
+    way: tuple[Spot, ...]  # where it is, and the line it is going to drive
+    speeds: tuple[float, ...]  # share of its top speed on each stretch of that
 
 
 @dataclass(frozen=True)
@@ -64,8 +62,9 @@ class ChargerView:
 
 @dataclass(frozen=True)
 class ZoneView:
+    cells: int  # without those under a road or a charger
     packages: int  # standing in it
-    capacity: int  # packages it has room for
+    capacity: int  # packages it can hold, as things are now
     robots: int
 
     @property
@@ -96,7 +95,7 @@ class Frame:
     outside: tuple[PackageView, ...]
     urgent_time: float  # seconds left from which a package goes straight to export
     zone: dict[Zone, ZoneView]
-    capacity: int
+    capacity: int  # packages that all zones together can hold
     last_zone_change: str
 
     on_time: float | None  # share of all whose deadline has come, or None before the first
@@ -134,9 +133,10 @@ def figures(warehouse: Warehouse) -> dict[str, float]:
         "late now share": late_now / max(inside + outside, 1),
         "inside": inside,
         "outside": outside,
-        "per minute": tally.per_minute,
+        "last minute": tally.last_minute,
         "delivery time": flow.delivery_time,
         "limit": flow.limit,
+        "spare": flow.spare,
         "robots": len(fleet),
         "battery": fmean(batteries) if batteries else 0.0,
         **{group.value: fleet.count(group) for group in Group},
@@ -171,6 +171,7 @@ def take(warehouse: Warehouse) -> Frame:
         urgent_time=warehouse.settings.packages.urgent_time,
         zone={
             zone: ZoneView(
+                cells=floor.size(zone),
                 packages=standing[zone],
                 capacity=room[zone],
                 robots=sum(robot.zone is zone for robot in robots.values()),
@@ -206,10 +207,10 @@ def _standing_in(warehouse: Warehouse) -> dict[Zone, int]:
 
 
 def _room_in(warehouse: Warehouse) -> dict[Zone, int]:
-    """How many packages each zone has room for.  A cell that went to a road still counts while
-    a package stands on it, or a zone could be more than full."""
+    """How many packages each zone can hold, as things are now.  A cell that went to a road still
+    counts while a package stands on it, or a zone could be more than full."""
     floor, stock = warehouse.floor, warehouse.stock
-    room = {zone: floor.capacity(zone) for zone in STORING_ZONES}
+    room = {zone: stock.most_in(zone) for zone in STORING_ZONES}
     for package in stock:
         zone = stock.zone_of(package)
         if package.state is not State.CARRIED and zone is not floor.area(package.cell):
@@ -223,7 +224,7 @@ def _robot(warehouse: Warehouse, robot: Robot) -> RobotView:
     if package is not None:
         bound_for = package.target_zone if robot.carrying else floor.area(package.cell)
     x, y = robot.cell
-    way = (robot.cell, *robot.route)
+    way, speeds = warehouse.motion.ahead(robot)
     return RobotView(
         number=robot.number,
         cell=robot.cell,
@@ -237,18 +238,9 @@ def _robot(warehouse: Warehouse, robot: Robot) -> RobotView:
         package=package.number if package is not None else None,
         carrying=robot.carrying,
         age=warehouse.clock.now - robot.entered_at,
-        way=way,
-        speeds=tuple(_speeds(way, floor)),
+        way=tuple(way),
+        speeds=tuple(speeds),
     )
-
-
-def _speeds(way: tuple[Cell, ...], floor: Floor) -> list[float]:
-    """Share of its top speed for each step of *way*, for the floor there and the turn after it."""
-    speeds = [SURFACE_SPEED[floor.surfaces[y, x]] for x, y in way[:-1]]
-    for i, (before, at) in enumerate(pairwise(way)):
-        if i + 2 < len(way):
-            speeds[i] = min(speeds[i], turn_share(before, at, way[i + 2]))
-    return speeds
 
 
 def _package(warehouse: Warehouse, package: Package) -> PackageView:

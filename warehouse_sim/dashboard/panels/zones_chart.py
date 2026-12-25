@@ -37,12 +37,12 @@ def draw(picture: np.ndarray, scene: Scene) -> None:
     count = f"{number(standing)}/{number(frame.capacity)}"
     write_right(picture, count, width - 3, place.bottom - 2, theme.PLAIN, 0.25)
 
-    y = place.bottom + 12
+    y, cells = place.bottom + 12, sum(there.cells for there in frame.zone.values())
     for column, zone in zip(Rect(0, 0, width, 1).split_across(3), STORING_ZONES, strict=True):
         there = frame.zone[zone]
         robots = f"{theme.ZONE_SHORT[zone].capitalize()} R:{there.robots}"
         write(picture, robots, column.x + 4, y, theme.ZONE_TEXT[zone], 0.25)
-        size = f"{there.capacity}c {there.capacity / max(frame.capacity, 1):.0%}"
+        size = f"{there.cells}c {there.cells / max(cells, 1):.0%}"
         write(picture, size, column.x + 4, y + 10, theme.DIM, SMALL)
     road = int(np.count_nonzero(frame.roads))
     text = f"Roads: {road} cells ({road / frame.roads.size:.0%} of the floor)"

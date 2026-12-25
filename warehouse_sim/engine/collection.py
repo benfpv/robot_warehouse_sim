@@ -22,6 +22,7 @@ class Collection:
                 package.ready_at = None
             elif package.ready_at is None:
                 package.ready_at = now
+                self._flow.note_ready(package)
             self._judge(package)
             due = package.on_time is not None
             if due and package.ready_at is not None and now >= package.settles_at:

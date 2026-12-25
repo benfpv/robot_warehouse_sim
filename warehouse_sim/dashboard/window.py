@@ -70,7 +70,8 @@ def run(
             measured_at, ticks_then = now, warehouse.clock.ticks
         started = timer()
         if started >= next_redraw:
-            screen.show(dashboard.draw())
+            since_tick = 1.0 - (next_tick - started) / tick_length
+            screen.show(dashboard.draw(min(max(since_tick, 0.0), 1.0)))
             ended = timer()
             # At most half of the time goes to drawing, so it never holds up the simulation
             earliest = ended + (ended - started)

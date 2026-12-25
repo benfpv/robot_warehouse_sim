@@ -28,7 +28,7 @@ def draw_flow(picture: np.ndarray, scene: Scene) -> None:
     share = figures["late now share"] * 100.0
     lines = [
         _line(scene, "limit", "Limit", (80, 190, 80), "limit", with_rate=False),
-        _line(scene, "per minute", "Out/min", theme.OUTPUT, "per minute", with_rate=False),
+        _line(scene, "last minute", "Out/min", theme.OUTPUT, "last minute", with_rate=False),
         _line(scene, "delivery time", "Deliv s", theme.DELIVERY_TIME, "time", with_rate=False),
         Series(
             history.of("late now share") * 100.0,

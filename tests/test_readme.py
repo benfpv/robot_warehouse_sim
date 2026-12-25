@@ -5,6 +5,7 @@ import tomllib
 
 import pytest
 
+from warehouse_sim import compare, floors, measure
 from warehouse_sim.engine.warehouse import methods
 from warehouse_sim.settings import PROJECT_FOLDER, Settings
 
@@ -45,6 +46,42 @@ def test_it_explains_every_method_and_marks_the_default(job):
     assert {name.strip("*`") for name in names} == set(methods(Settings())[job])
     default = [name.strip("*`") for name in names if name.startswith("**")]
     assert default == [getattr(Settings().methods, job)]
+
+
+def rows_of(title, first):
+    """The cells of the table below the heading *title* whose first column is called *first*."""
+    lines = section(title).split(f"| {first} |", 1)[1].split("\n\n", 1)[0].splitlines()
+    return [[cell.strip() for cell in line.strip("|").split("|")] for line in lines[2:]]
+
+
+def test_its_table_has_what_the_measure_command_measures():
+    """The figures in it are only right if they came from that command, line for line."""
+    planned = [
+        [compare.Variant(pick, []).name, name, compare.arriving(one.settings), each.length]
+        for each in measure.MEASUREMENTS
+        for name, one in zip(each.floors, each.comparisons(Settings()), strict=True)
+        for pick in one.picks
+    ]
+    rows = rows_of("### What Was Measured", "Compared")
+    assert sorted(row[:4] for row in rows) == sorted(planned)
+    assert {len(row) for row in rows} == {len(measure.HEADINGS)}
+
+
+@pytest.mark.parametrize("job", [job for job in methods(Settings()) if job != "arrivals"])
+def test_every_method_is_measured(job):
+    """So that a default is never only said to be the best one."""
+    comparisons = [one for each in measure.MEASUREMENTS for one in each.comparisons(Settings())]
+    measured = {pick.get(f"methods.{job}") for one in comparisons for pick in one.picks}
+    assert set(methods(Settings())[job]) <= measured
+
+
+def test_it_lists_every_floor():
+    rows = rows_of("### What Was Measured", "Floor")
+    assert [row[0].strip("`") for row in rows] == list(floors.FLOORS)
+    for name, size, robots, chargers, *_ in rows:
+        plan = floors.on(Settings(), name.strip("`"))
+        assert size == f"{plan.floor.width} by {plan.floor.height}"
+        assert (robots, chargers) == (str(plan.robots.count), str(plan.chargers.count))
 
 
 def test_its_links_to_its_own_headings_work():
